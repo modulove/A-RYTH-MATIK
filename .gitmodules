@@ -34,3 +34,9 @@
 [submodule "Firmware/ARYTHMATIK_TwinParadox/src/libmodulove"]
 	path = Firmware/ARYTHMATIK_TwinParadox/src/libmodulove
 	url = https://github.com/awonak/libModulove.git
+[submodule "Firmware/ARYTHMATIK_Grids/src/libmodulove"]
+	path = Firmware/ARYTHMATIK_Grids/src/libmodulove
+	url = https://github.com/awonak/libModulove.git
+[submodule "Firmware/ARYTHMATIK_Automata/src/libmodulove"]
+	path = Firmware/ARYTHMATIK_Automata/src/libmodulove
+	url = https://github.com/awonak/libModulove.git
