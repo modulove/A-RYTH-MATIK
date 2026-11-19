@@ -28,3 +28,9 @@
 [submodule "Firmware/ARYTHMATIK_RedDots/src/libmodulove"]
 	path = Firmware/ARYTHMATIK_RedDots/src/libmodulove
 	url = https://github.com/awonak/libModulove.git
+[submodule "Firmware/ARYTHMATIK_Fate/src/libmodulove"]
+	path = Firmware/ARYTHMATIK_Fate/src/libmodulove
+	url = https://github.com/awonak/libModulove.git
+[submodule "Firmware/ARYTHMATIK_TwinParadox/src/libmodulove"]
+	path = Firmware/ARYTHMATIK_TwinParadox/src/libmodulove
+	url = https://github.com/awonak/libModulove.git
