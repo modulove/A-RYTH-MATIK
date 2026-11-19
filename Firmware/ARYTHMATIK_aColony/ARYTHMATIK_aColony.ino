@@ -5,7 +5,7 @@
 #include <FastGPIO.h>
 
 /*
- * Automata - a Game of Life trigger sequencer for the A-RYTH-MATIK (beta b1).
+ * aColony - a Game of Life trigger sequencer for the A-RYTH-MATIK (beta b1).
  *
  * Port of Automata from OuroborosModules by Chronos 'phantombeta' Ouroboros (GPL-3.0-or-later);
  * A-RYTH-MATIK port by Modulove.
@@ -461,7 +461,7 @@ static uint16_t tempoTop(uint16_t bpm) {
 // Start Timer1 (internal clock), Timer2 (trigger ends) and the CLK/RST handler.
 static void startClock() {
   ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
-    TCCR1A = 0;  // Arduino set Timer1 up for PWM on D9/D10; Automata doesn't use analogWrite()
+    TCCR1A = 0;  // Arduino set Timer1 up for PWM on D9/D10; aColony doesn't use analogWrite()
     TCCR1B = 0;
     TCNT1 = 0;
     OCR1A = tempoTop(settings.bpm);
@@ -1633,7 +1633,7 @@ static void drawMenu() {
   uint8_t top = menuTop();
   d.fillRect(0, 0, 128, 9, SSD1306_WHITE);
   d.setTextColor(SSD1306_BLACK);
-  printAtF(2, 1, F("AUTOMATA"));
+  printAtF(2, 1, F("aColony"));
   uint8_t o = outputsNow() | (flashBits & 0x3F);
   for (uint8_t ch = 0; ch < OUTPUTS; ch++) {  // live outputs in the title bar
     d.fillRect(92 + 6 * ch, (o & (1 << ch)) ? 2 : 6, 4, (o & (1 << ch)) ? 5 : 1, SSD1306_BLACK);
@@ -1716,7 +1716,7 @@ const uint8_t GLIDER[4][4] PROGMEM = {
 static void drawIntro(uint8_t *buf, uint16_t now) {
   Adafruit_SSD1306 &d = hw.display;
   d.setTextSize(2);
-  printAtF(16, 6, F("Automata"));
+  printAtF(22, 6, F("aColony"));
   d.setTextSize(1);
   printAtF(43, 27, F("beta b1"));
   printAtF(1, 55, F("OuroborosModules port"));
@@ -1841,7 +1841,7 @@ void setup() {
   i2cGuardBegin();  // a stuck display bus can no longer freeze the module
   hw.Init();
 
-  // Outputs and LEDs as outputs. Automata sets them itself (FastGPIO): libmodulove's rotated pin
+  // Outputs and LEDs as outputs. aColony sets them itself (FastGPIO): libmodulove's rotated pin
   // table has OUT4 on D1 instead of D5.
   PinOut1::setOutputLow();
   PinOut2::setOutputLow();
@@ -1862,7 +1862,7 @@ void setup() {
   rngState = chipRandomSeed() | 1;
   applyOutputModes();
 
-  // libmodulove's encoder (D2/D3, switch D12); Automata creates no second one on the same pins.
+  // libmodulove's encoder (D2/D3, switch D12); aColony creates no second one on the same pins.
   hw.eb.setDebounceInterval(5);
   hw.eb.setMultiClickInterval(MULTI_CLICK_MS);
   hw.eb.setLongClickDuration(LONG_PRESS_MS);

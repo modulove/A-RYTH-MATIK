@@ -1,10 +1,10 @@
-# Automata
+# aColony
 
 A Game of Life trigger sequencer: a board of cells evolves by birth and survival rules, one
 generation per clock, and the outputs fire when cells you marked for them come alive. A port of
 the VCV Rack module Automata from OuroborosModules by Chronos "phantombeta" Ouroboros.
 
-![Automata on the A-RYTH-MATIK display](img/Automata_OLED.gif)
+![aColony on the A-RYTH-MATIK display](img/aColony_OLED.gif)
 
 ## What it does
 
@@ -46,7 +46,7 @@ edge. The display shows the generation that is playing; when the clock is fast i
 frames, and above about 40 steps per second it waits until the clock is slower (the outputs keep
 running).
 
-At power-up it shows "Automata - beta b1" for 1.5 s. The clock and the outputs already run;
+At power-up it shows "aColony - beta b1" for 1.5 s. The clock and the outputs already run;
 turning or pressing the encoder ends the screen early (and does what it always does).
 
 ## Controls
@@ -168,7 +168,7 @@ Building it yourself (Arduino IDE or arduino-cli):
   [AUTOMATED_BUILD.md](../../AUTOMATED_BUILD.md).
 
 ```
-arduino-cli compile -b arduino:avr:nano --build-property "build.extra_flags=-DSSD1306_NO_SPLASH" --build-property upload.maximum_size=29696 ARYTHMATIK_Automata
+arduino-cli compile -b arduino:avr:nano --build-property "build.extra_flags=-DSSD1306_NO_SPLASH" --build-property upload.maximum_size=29696 ARYTHMATIK_aColony
 ```
 
 ## License

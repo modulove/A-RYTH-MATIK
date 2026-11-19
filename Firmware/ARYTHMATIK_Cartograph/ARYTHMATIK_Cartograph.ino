@@ -6,7 +6,7 @@
 #include "GridsPattern.h"  // Grids' drum map and pattern generator (Emilie Gillet, GPL-3.0)
 
 /*
- * Grids for the A-RYTH-MATIK (beta b1)
+ * Cartograph - the drum mode of Mutable Instruments Grids for the A-RYTH-MATIK (beta b1)
  * Based on Mutable Instruments Grids by Émilie Gillet, GPL-3.0; port for the A-RYTH-MATIK by Modulove.
  *
  * Copyright 2011-2012 Emilie Gillet (Grids: pattern generator, drum map, see GridsPattern.h)
@@ -59,7 +59,7 @@
  * ~46 ms) only while no output is high and, with an external clock, only in a gap of 55 ms or
  * more before the next clock edge.
  *
- * Start screen "Grids / beta b1" for 1.5 s; the clock, RST and the outputs already run.
+ * Start screen "Cartograph / beta b1" for 1.5 s; the clock, RST and the outputs already run.
  */
 
 // Configuration flags
@@ -420,7 +420,7 @@ ISR(TIMER2_COMPA_vect) {
 // Start Timer1 (internal clock), Timer2 (trigger ends) and the CLK/RST handler.
 static void startClock() {
   ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
-    TCCR1A = 0;  // Arduino set Timer1 up for PWM on D9/D10; Grids doesn't use analogWrite()
+    TCCR1A = 0;  // Arduino set Timer1 up for PWM on D9/D10; Cartograph doesn't use analogWrite()
     TCCR1B = 0;
     TCNT1 = 0;
     t1Sel = 0;
@@ -1082,7 +1082,7 @@ static void drawMenu() {
   d.fillRect(0, 0, 128, 9, WHITE);
   d.setTextColor(BLACK);
   d.setCursor(2, 1);
-  d.print(F("GRIDS MENU"));
+  d.print(F("CARTOGRAPH"));
   d.setCursor(86, 1);
   d.print(F("beta b1"));
   d.setTextColor(WHITE);
@@ -1155,8 +1155,8 @@ static void drawHoldBox() {
 static void drawIntro() {
   Adafruit_SSD1306 &d = hw.display;
   d.setTextSize(2);
-  d.setCursor(34, 8);
-  d.print(F("Grids"));
+  d.setCursor(4, 8);
+  d.print(F("Cartograph"));
   d.setTextSize(1);
   d.setCursor(43, 27);
   d.print(F("beta b1"));
@@ -1238,7 +1238,7 @@ void setup() {
   i2cGuardBegin();  // a stuck display bus can no longer freeze the module
   hw.Init();
 
-  // Outputs and LEDs as outputs. Grids sets them itself (FastGPIO): libmodulove's rotated pin
+  // Outputs and LEDs as outputs. Cartograph sets them itself (FastGPIO): libmodulove's rotated pin
   // table has OUT4 on D1 instead of D5.
   PinOut1::setOutputLow();
   PinOut2::setOutputLow();

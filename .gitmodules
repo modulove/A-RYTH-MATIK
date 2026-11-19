@@ -28,15 +28,15 @@
 [submodule "Firmware/ARYTHMATIK_RedDots/src/libmodulove"]
 	path = Firmware/ARYTHMATIK_RedDots/src/libmodulove
 	url = https://github.com/awonak/libModulove.git
-[submodule "Firmware/ARYTHMATIK_Fate/src/libmodulove"]
-	path = Firmware/ARYTHMATIK_Fate/src/libmodulove
-	url = https://github.com/awonak/libModulove.git
 [submodule "Firmware/ARYTHMATIK_TwinParadox/src/libmodulove"]
 	path = Firmware/ARYTHMATIK_TwinParadox/src/libmodulove
 	url = https://github.com/awonak/libModulove.git
-[submodule "Firmware/ARYTHMATIK_Grids/src/libmodulove"]
-	path = Firmware/ARYTHMATIK_Grids/src/libmodulove
+[submodule "Firmware/ARYTHMATIK_xRoads/src/libmodulove"]
+	path = Firmware/ARYTHMATIK_xRoads/src/libmodulove
 	url = https://github.com/awonak/libModulove.git
-[submodule "Firmware/ARYTHMATIK_Automata/src/libmodulove"]
-	path = Firmware/ARYTHMATIK_Automata/src/libmodulove
+[submodule "Firmware/ARYTHMATIK_aColony/src/libmodulove"]
+	path = Firmware/ARYTHMATIK_aColony/src/libmodulove
+	url = https://github.com/awonak/libModulove.git
+[submodule "Firmware/ARYTHMATIK_Cartograph/src/libmodulove"]
+	path = Firmware/ARYTHMATIK_Cartograph/src/libmodulove
 	url = https://github.com/awonak/libModulove.git

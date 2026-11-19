@@ -1,10 +1,10 @@
-# Grids
+# Cartograph
 
-The drum mode of Mutable Instruments Grids on the A-RYTH-MATIK: a map of drum patterns, X and Y
+Cartograph brings the drum mode of Mutable Instruments Grids to the A-RYTH-MATIK: a map of drum patterns, X and Y
 pick a spot on it, and the module plays bass drum, snare and hi-hat with their accents. A port of
 Émilie Gillet's original pattern generator (same drum map data, same pattern logic).
 
-![Grids on the A-RYTH-MATIK display](img/Grids_OLED.gif)
+![Cartograph on the A-RYTH-MATIK display](img/Cartograph_OLED.gif)
 
 ## What it does
 
@@ -37,7 +37,7 @@ pick a spot on it, and the module plays bass drum, snare and hi-hat with their a
   beats.
 - The focused parameter is shown inverted (the map: a solid frame instead of a dotted one).
 
-At power-up it shows "Grids - beta b1" and the credit to Mutable Instruments Grids by Émilie
+At power-up it shows "Cartograph - beta b1" and the credit to Mutable Instruments Grids by Émilie
 Gillet (1.5 s). The clock, RST and the outputs already run during this screen. Turning or
 pressing the encoder ends it early (and does what it always does).
 
@@ -171,7 +171,7 @@ Building it yourself (Arduino IDE or arduino-cli):
   [AUTOMATED_BUILD.md](../../AUTOMATED_BUILD.md).
 
 ```
-arduino-cli compile -b arduino:avr:nano --build-property "build.extra_flags=-DSSD1306_NO_SPLASH" --build-property upload.maximum_size=29696 ARYTHMATIK_Grids
+arduino-cli compile -b arduino:avr:nano --build-property "build.extra_flags=-DSSD1306_NO_SPLASH" --build-property upload.maximum_size=29696 ARYTHMATIK_Cartograph
 ```
 
 ## Credits

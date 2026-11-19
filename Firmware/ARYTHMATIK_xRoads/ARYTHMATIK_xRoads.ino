@@ -5,7 +5,7 @@
 #include <FastGPIO.h>
 
 /*
- * Fate - two events and a fate that may swap them. beta b1.
+ * xRoads - two events and a fate that may swap them (inspired by Geodesics Fate). beta b1.
  *
  * Two fixed 16-step gate patterns stand in for the two event inputs (the A-RYTH-MATIK has no CV
  * inputs). On every clock a roll of fate decides whether the two events swap places: the chance
@@ -647,7 +647,7 @@ static void drawPopup() {
 static void drawIntro() {
   Adafruit_SSD1306 &d = hw.display;
   d.setTextSize(3);
-  printAt(29, 6, F("FATE"));
+  printAt(10, 6, F("xRoads"));
   d.setTextSize(1);
   d.drawCircle(46, 42, 6, WHITE);
   d.fillCircle(82, 42, 6, WHITE);
@@ -668,8 +668,8 @@ static bool drawScreen() {
     return i2cGuardShow(d);
   }
   bool editing = uiMode == UI_EDIT;
-  d.setTextSize(2);
-  printAt(0, 0, F("FATE"));
+  d.setTextSize(1, 2);  // tall title, ends before the pattern ribbon (x 58)
+  printAt(0, 0, F("xRoads"));
   d.setTextSize(1);
   drawRibbon(editing);
   drawEvents();
@@ -865,7 +865,7 @@ void setup() {
   i2cGuardBegin();  // a stuck display bus can no longer freeze the module
   hw.Init();
 
-  // Outputs and LEDs as outputs. Fate sets them itself (FastGPIO): libmodulove's rotated pin
+  // Outputs and LEDs as outputs. xRoads sets them itself (FastGPIO): libmodulove's rotated pin
   // table has OUT4 on D1 instead of D5.
   PinOut1::setOutputLow();
   PinOut2::setOutputLow();
@@ -885,7 +885,7 @@ void setup() {
   serialHello();
 #endif
 
-  // libmodulove's encoder (D2/D3, switch D12); Fate creates no second one on the same pins.
+  // libmodulove's encoder (D2/D3, switch D12); xRoads creates no second one on the same pins.
   hw.eb.setDebounceInterval(5);
   hw.eb.setMultiClickInterval(DCLICK_MS);
   hw.eb.setLongClickDuration(LONG_PRESS_MS);

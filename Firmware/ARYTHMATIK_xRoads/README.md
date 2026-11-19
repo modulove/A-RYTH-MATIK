@@ -1,9 +1,9 @@
-# Fate
+# xRoads
 
 Two events and a fate that may swap them: on every clock a roll of fate decides whether event 1
 and event 2 trade places. FREE WILL sets the chance, CHOICES DEPTH shifts it.
 
-![Fate on the A-RYTH-MATIK display](img/Fate_OLED.gif)
+![xRoads on the A-RYTH-MATIK display](img/xRoads_OLED.gif)
 
 ## What it does
 
@@ -33,7 +33,7 @@ The display:
 - At the bottom the two parameters FW (FREE WILL) and CD (CHOICES DEPTH) as bars with their
   values.
 
-At power-up it shows "FATE - beta b1" for 1.5 s. The clock, RST and the outputs already run
+At power-up it shows "xRoads - beta b1" for 1.5 s. The clock, RST and the outputs already run
 during this screen. Turning or pressing the encoder ends it early (and does what it always does).
 
 ## Controls
@@ -127,7 +127,7 @@ Building it yourself (Arduino IDE or arduino-cli):
   [AUTOMATED_BUILD.md](../../AUTOMATED_BUILD.md).
 
 ```
-arduino-cli compile -b arduino:avr:nano --build-property "build.extra_flags=-DSSD1306_NO_SPLASH" --build-property upload.maximum_size=29696 ARYTHMATIK_Fate
+arduino-cli compile -b arduino:avr:nano --build-property "build.extra_flags=-DSSD1306_NO_SPLASH" --build-property upload.maximum_size=29696 ARYTHMATIK_xRoads
 ```
 
 ## Credits
