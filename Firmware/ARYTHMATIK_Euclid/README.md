@@ -4,9 +4,14 @@ Six-channel Euclidean rhythm generator, the main firmware of the A-RYTH-MATIK.
 
 ![Euclid on the A-RYTH-MATIK display](img/Euclid_OLED.gif)
 
+> **Beta b1** - real Euclidean rhythms: the hits are spread over the channel's length. See
+> [Beta b1](#beta-b1) for what changed compared with the release. The start screen shows
+> `BETA b1`.
+
 ## What it does
 
-- Six channels, each plays a Euclidean rhythm: a number of hits spread evenly over 16 steps.
+- Six channels, each plays a Euclidean rhythm: a number of hits spread as evenly as possible
+  over the channel's length (1-16 steps).
 - Per channel: hits, offset, length, mute and probability.
 - Runs from an external clock at CLK or from the internal clock (40-240 BPM, one step per 16th note).
 - 20 presets and 20 memory slots.
@@ -14,9 +19,10 @@ Six-channel Euclidean rhythm generator, the main firmware of the A-RYTH-MATIK.
 - The steps are played directly from the clock interrupt, so every hit is an exact 10 ms trigger, even while the display redraws.
 
 **The display:** six circles, one per channel (top row channels 1-3, bottom row 4-6). The dots
-are the steps of the pattern, lines connect the hits, and the moving dot is the current step
-(filled when it is a hit). A muted channel shows an `M`. The right edge shows the selected
-top-menu item, the left edge the channel parameter you are editing.
+are the steps of the pattern, one per step of the length, evenly around the circle (step 1 at the
+top, clockwise). Lines connect the hits (a single hit: a line from the centre), and the moving
+dot is the current step (filled when it is a hit). A muted channel shows an `M`. The right edge
+shows the selected top-menu item, the left edge the channel parameter you are editing.
 
 ## Controls
 
@@ -48,25 +54,35 @@ to the same parameter of another channel.
 
 | Parameter | Turn |
 |---|---|
-| `HITS` | number of hits, 0-16 |
-| `OFFS` | offset: shifts the pattern by 0-15 steps |
-| `LIMI` | length: the channel starts over after this many steps (up to 16) |
+| `HITS` | number of hits, 0 up to the length |
+| `OFFS` | offset: rotates the pattern by 0 to length - 1 steps |
+| `LIMI` | length of the pattern, 1-16 steps: the hits are spread over it |
 | `MUTE` | mute / unmute |
 | `RSET` | puts this channel's playhead back to its first step |
 | `RAND` | re-rolls hits and offset of this channel (and unmutes it) |
 | `PROB` | probability 0-100 % that a hit plays (the display shows bars for all channels) |
 
-- Values wrap around at the ends (hits 16 goes to 0, probability 100 goes to 0).
-- The hits are always spread over 16 steps. A shorter length makes the channel start over
-  earlier, so hits after the length are not played.
+- Hits and length stop at their ends; offset and probability wrap around (offset within the
+  length, probability 100 goes to 0).
+- The hits are spread as evenly as possible over the length (Bjorklund's algorithm, as described
+  by Godfried Toussaint, "The Euclidean Algorithm Generates Traditional Musical Rhythms"):
+  3 hits over 8 steps play `x..x..x.`, 5 over 12 `x..x.x..x.x.`, 4 over 9 `x.x.x.x..`.
+  Offset rotates the pattern within the length; turning clockwise moves the hits clockwise.
+- Making the length shorter than the number of hits lowers the hits to the length; the offset
+  wraps into the new length.
+- While you edit the length, channels with more than 6 hits show a line from the centre to
+  step 1, where the pattern starts over.
+- When you change hits, offset or length (also hits with press + turn in the top menu), the
+  channel's circle shows the new value in a white box for about a second.
 - Re-rolls: how likely hits or offset change is fixed per channel. Channels 1 and 2 rarely
-  change, channels 3-6 more often. Random mutes never mute channel 1.
+  change, channels 3-6 more often. Random mutes never mute channel 1. Re-rolled hits never
+  exceed the channel's length and the offset stays within it.
 
 ### Random advance
 
 While the top menu sits on `RND`, all channels are re-rolled, including random mutes, every few
-bars (1 bar = 16 steps). Press + turn sets the number of bars: 4, 6, 8, 12 or 16 (4 after
-power-up). The bar at the left edge shows the progress. It stops as soon as you move to another
+bars (1 bar = 16 steps). Press + turn sets the number of bars: 2, 4, 6, 8, 12 or 16, wrapping
+around (4 after power-up). The bar at the left edge shows the progress. It stops as soon as you move to another
 item.
 
 ### Pages (Save, Load, Preset, Clock)
@@ -102,6 +118,37 @@ Nothing is saved automatically: save to a slot when you like what you hear.
   Other firmware stores its settings in the same memory, so after running another firmware Euclid
   usually starts fresh like this.
 - The random advance setting is not saved.
+
+## Beta b1
+
+Changes compared with the release:
+
+- **Real Euclidean rhythms.** The hits are spread over the channel's length (`LIMI`). The release
+  always spread them over 16 steps and cut the pattern off at the length, so 3 hits over 8 steps
+  played `x....x..` (2 hits) and 2 hits over 5 steps only 1 hit. At length 16 nothing changes:
+  the same patterns as the release, and the same display.
+- `OFFS` rotates within the length (0 to length - 1), `HITS` goes from 0 up to the length.
+- `HITS` and `LIMI` stop at their ends instead of wrapping around (hits 16 to 0, length 16 to 1),
+  so a fast turn can't jump from a full pattern to an empty one.
+- The circles show one dot per step of the length, evenly around the circle.
+- After a change of hits, offset or length the edited circle shows the new value for about a
+  second. The controls are the same as in the release (turning faster still takes bigger steps).
+- Re-rolls (`RAND`, `X`, random advance) keep hits and offset within each channel's length.
+- Random advance: press + turn now cycles through 2, 4, 6, 8, 12 and 16 bars. In the release the
+  position after 16 read a value from outside the table.
+- Preset Aksak is now 4 hits over 9 steps, Toussaint's aksak rhythm (it was 9 hits over 8 steps).
+- The start screen shows `BETA b1`.
+
+**Settings are compatible both ways:** the beta uses the same memory layout as the release, you
+can switch between them without losing your slots. Slots saved by the release can hold values
+outside the new ranges (for example 9 hits at length 8); the beta lowers them when it loads the
+slot (8 hits). A slot saved with the release sounds different in the beta if a channel's length
+is below 16.
+
+**Note for testers - Aksak in slot 11:** the slots keep what was saved in them. If your slots were
+filled from the presets on the first start, slot 11 still holds the old Aksak (9 hits over 8 steps,
+which the beta plays as all 8 steps). Load the preset Aksak from `P` to hear the new one, and save
+it to slot 11 if you like.
 
 ## Flashing
 

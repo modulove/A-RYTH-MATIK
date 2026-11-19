@@ -2,10 +2,15 @@
  * @file ARYTHMATIK_Euclid.ino
  * @author Modulove & friends
  * @brief 6CH Eurorack (HAGIWO) euclidean Rhythm Generator
- * @version 0.2
+ * @version 0.2, beta b1
  * @date 2024-04-23
  *
  * @copyright Copyright (c) 2025
+ *
+ * Beta b1: real Euclidean rhythms. The hits of a channel are spread evenly over its length
+ * (LIMIT, 1-16 steps, Bjorklund's algorithm), OFFSET rotates the pattern within that length.
+ * Settings (EEPROM) are compatible with the release in both directions. A changed HITS / OFFSET /
+ * LIMIT value shows briefly in the channel's circle.
  *
  * Usage:
  *
@@ -157,28 +162,26 @@ unsigned long last_refresh = 0;
 bool allMutedFlag = false;
 bool internalClock = false;
 bool showOverlay = false;
+// Value badge: after a change of HITS / OFFSET / LIMIT the edited channel's circle shows the new
+// value for a moment (3 bytes of RAM).
+const uint16_t VALUE_BADGE_MS = 1000;
+bool valueBadge = false;
+uint16_t valueBadgeStart;
 
-int tempo = 120;                 // beats per minute.
+int tempo = 120;                // beats per minute.
 int period = 60000 / tempo / 4;  // one minute in ms divided by tempo divided by 4 for 16th note period.
 // BPM derived from the external clock pulses
 int externalBPM = 0;
 
 // drawing tables in flash (RAM is the tightest resource of this firmware)
+// Top left corner of each channel's circle.
 const byte pgm_graph_x[6] PROGMEM = { 0, 40, 80, 15, 55, 95 }, pgm_graph_y[6] PROGMEM = { 0, 0, 0, 32, 32, 32 };
-
-byte line_xbuf[17];
-byte line_ybuf[17];
-
-const byte pgm_x16[16] PROGMEM = { 15, 21, 26, 29, 30, 29, 26, 21, 15, 9, 4, 1, 0, 1, 4, 9 }, pgm_y16[16] PROGMEM = { 0, 1, 4, 9, 15, 21, 26, 29, 30, 29, 26, 21, 15, 9, 4, 1 };
-#define GX(k) ((int)pgm_read_byte(&pgm_graph_x[k]))
-#define GY(k) ((int)pgm_read_byte(&pgm_graph_y[k]))
-#define X16(i) ((int)pgm_read_byte(&pgm_x16[i]))
-#define Y16(i) ((int)pgm_read_byte(&pgm_y16[i]))
+#define GX(k) (pgm_read_byte(&pgm_graph_x[k]))
+#define GY(k) (pgm_read_byte(&pgm_graph_y[k]))
 
 //Sequence variables
 constexpr uint8_t MAX_CHANNELS = 6;
 constexpr uint8_t MAX_STEPS = 16;
-constexpr uint8_t MAX_PATTERNS = 17;
 const int MIN_REFRESH_DURATION = 375;  // 250;  // 125;  // Used by fast inputs like encoder rotation to throttle the display refresh. (3 steps)
 volatile unsigned long last_clock_input = 0;
 
@@ -194,25 +197,6 @@ uint16_t isrRandom = 1;                // xorshift state for the probability (in
 uint16_t mainRandom = 1;               // xorshift state for the random mode (main loop only)
 
 
-const static byte euc16[MAX_PATTERNS][MAX_STEPS] PROGMEM = {  //euclidian rythm
-  { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
-  { 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
-  { 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0 },
-  { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0 },
-  { 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0 },
-  { 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 0 },
-  { 1, 0, 0, 1, 0, 1, 0, 0, 1, 0, 0, 1, 0, 1, 0, 0 },
-  { 1, 0, 0, 1, 0, 1, 0, 1, 0, 0, 1, 0, 1, 0, 1, 0 },
-  { 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0 },
-  { 1, 0, 1, 1, 0, 1, 0, 1, 0, 1, 1, 0, 1, 0, 1, 0 },
-  { 1, 0, 1, 1, 0, 1, 0, 1, 1, 0, 1, 1, 0, 1, 0, 1 },
-  { 1, 0, 1, 1, 0, 1, 1, 0, 1, 1, 0, 1, 1, 0, 1, 1 },
-  { 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1 },
-  { 1, 0, 1, 1, 1, 1, 0, 1, 1, 1, 1, 0, 1, 1, 1, 1 },
-  { 1, 0, 1, 1, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 1 },
-  { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0 },
-  { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 }
-};
 // What the clock interrupt plays. updateRythm() (main loop) prepares it and copies it in one
 // atomic block, so the interrupt never sees a half-changed pattern and needs no table lookups.
 volatile uint16_t stepMask[MAX_CHANNELS];  // bit n = step n has a hit (pattern with offset)
@@ -266,6 +250,7 @@ struct SlotConfiguration {
 // Default presets with names and rhythm patterns. All presets start unmuted with
 // 100 % probability, so only hits/offset/limit/name/tempo are stored (saves ~400 bytes
 // of flash); loadDefaultConfig() expands them to a SlotConfiguration.
+// Lengths above 16 are played as 16, offsets wrap within the length (updateRythm()).
 struct PresetPattern {
   byte hits[MAX_CHANNELS];
   byte offset[MAX_CHANNELS];
@@ -285,7 +270,7 @@ const PresetPattern defaultSlots[NUM_PRESETS] PROGMEM = {
   { { 2, 2, 3, 1, 2, 1 }, { 0, 1, 0, 2, 1, 0 }, { 24, 18, 24, 21, 16, 30 }, "Gen", 80 },
   { { 4, 4, 4, 4, 4, 4 }, { 0, 1, 0, 2, 0, 3 }, { 16, 16, 16, 16, 16, 16 }, "Gahu", 120 },
   { { 3, 4, 3, 4, 3, 4 }, { 0, 1, 0, 1, 0, 2 }, { 12, 12, 12, 12, 12, 12 }, "Threes", 120 },
-  { { 9, 9, 9, 9, 9, 9 }, { 0, 1, 2, 3, 4, 5 }, { 8, 8, 8, 8, 8, 8 }, "Aksak", 120 },
+  { { 4, 4, 4, 4, 4, 4 }, { 0, 1, 2, 3, 4, 5 }, { 9, 9, 9, 9, 9, 9 }, "Aksak", 120 },  // E(4,9)
   { { 5, 5, 5, 5, 5, 5 }, { 0, 2, 4, 6, 8, 10 }, { 8, 8, 8, 8, 8, 8 }, "Rumba", 120 },
   { { 3, 4, 3, 4, 3, 4 }, { 0, 2, 1, 3, 2, 4 }, { 16, 16, 16, 16, 16, 16 }, "Clave", 120 },
   { { 3, 3, 3, 3, 3, 3 }, { 0, 1, 2, 3, 4, 5 }, { 16, 16, 16, 16, 16, 16 }, "Zarbi", 120 },
@@ -436,18 +421,26 @@ static uint16_t rnd(uint16_t n) {
   return mainRandom % n;
 }
 
+// Length (LIMIT) of a channel, 1..16.
+static uint8_t channelLength(uint8_t ch) {
+  return constrain(currentConfig.limit[ch], 1, MAX_STEPS);
+}
+
 void Random_change(bool includeMute, bool allChannels, byte select_ch = 0) {
   static constexpr uint8_t MAX_RANDOM = 100;
   for (uint8_t k = 0; k < MAX_CHANNELS; k++) {
     if (!allChannels && k != select_ch) continue;
 
+    uint8_t len = channelLength(k);  // hits 0..len, offset 0..len-1
     uint8_t random_value = 1 + rnd(MAX_RANDOM - 1);
     if (pgm_read_byte(&hit_occ[k]) >= random_value) {
-      uint8_t lo = pgm_read_byte(&hit_rng_min[k]);
-      currentConfig.hits[k] = lo + rnd(pgm_read_byte(&hit_rng_max[k]) + 1 - lo);
+      uint8_t lo = pgm_read_byte(&hit_rng_min[k]), hi = pgm_read_byte(&hit_rng_max[k]);
+      if (hi > len) hi = len;
+      if (lo > hi) lo = hi;
+      currentConfig.hits[k] = lo + rnd(hi + 1 - lo);
     }
     if (pgm_read_byte(&off_occ[k]) >= random_value) {
-      currentConfig.offset[k] = rnd(MAX_STEPS);
+      currentConfig.offset[k] = rnd(len);
     }
     if (includeMute && k > 0) {
       currentConfig.mute[k] = pgm_read_byte(&mute_occ[k]) >= random_value;
@@ -475,6 +468,8 @@ void setup() {
   // Show which chip was detected, so a board swap can be checked at a glance.
   display.setCursor(IS_LGT ? 37 : 34, 54);
   display.print(chipName());
+  display.setCursor(43, 45);  // beta version, below the logo
+  display.print(F("BETA b1"));
   i2cGuardShow(display);
   delay(1200);
 #endif
@@ -510,6 +505,11 @@ void loop() {
   encoder.update();  // Process Encoder & button updates
 
   updateRythm();
+
+  if (valueBadge && (uint16_t)millis() - valueBadgeStart >= VALUE_BADGE_MS) {  // badge time is over
+    valueBadge = false;
+    disp_refresh = true;
+  }
 
   // Internal clock: 16th-note period for the Timer1 interrupt.
   static int tickTempo = 0;
@@ -897,7 +897,7 @@ void onEncoderPressedRotation(EncoderButton &eb) {
     case MENU_CH_6:
       if (selected_setting == SETTING_TOP_MENU) {
         // Adjust the Hits value for the selected channel to quickly edit the beat/rhythm
-        currentConfig.hits[selected_menu] = (currentConfig.hits[selected_menu] + increment + 17) % 17;
+        changeHits(selected_menu, increment);
       } else {
         // Handle channel switching when in specific modes
         selected_menu = static_cast<TopMenu>((selected_menu + increment + MENU_LAST) % MENU_LAST);
@@ -917,12 +917,14 @@ void onEncoderPressedRotation(EncoderButton &eb) {
       }
       break;
 
-    case MENU_RANDOM_ADVANCE:
-      // Ensure bar_select stays within the range of 1 to 5
-      bar_select += increment;
-      if (bar_select < 1) bar_select = 6;
-      if (bar_select > 6) bar_select = 1;
+    case MENU_RANDOM_ADVANCE: {
+      // Number of bars between re-rolls: one of bar_max[0..5], wraps around (the release went up
+      // to bar_select 6 and read past the end of bar_max)
+      constexpr int8_t BAR_CHOICES = sizeof(bar_max) / sizeof(bar_max[0]);
+      int8_t b = (bar_select + increment) % BAR_CHOICES;
+      bar_select = b < 0 ? b + BAR_CHOICES : b;
       break;
+    }
 
     default:
       // Handle other settings or ignore
@@ -958,19 +960,36 @@ void initializeCurrentConfig(bool loadDefaults = false) {
   }
 }
 
+// Show the value badge on the selected channel (restarts its time).
+void showValueBadge() {
+  valueBadge = true;
+  valueBadgeStart = millis();
+}
+
+// Hits 0..length, stops at the ends.
+void changeHits(uint8_t ch, int change) {
+  currentConfig.hits[ch] = constrain(currentConfig.hits[ch] + change, 0, channelLength(ch));
+  showValueBadge();
+}
+
 void handleSettingNavigation(int changeDirection) {
   switch (selected_setting) {
     case SETTING_TOP_MENU:                                                                              // Select channel
       selected_menu = static_cast<TopMenu>((selected_menu + changeDirection + MENU_LAST) % MENU_LAST);  // Wrap-around for channel selection
       break;
-    case SETTING_HITS:                                                                                                          // Hits
-      currentConfig.hits[selected_menu] = (currentConfig.hits[selected_menu] + changeDirection + MAX_PATTERNS) % MAX_PATTERNS;  // Ensure hits wrap properly
+    case SETTING_HITS:  // Hits
+      changeHits(selected_menu, changeDirection);
       break;
-    case SETTING_OFFSET:
-      currentConfig.offset[selected_menu] = (currentConfig.offset[selected_menu] - changeDirection + MAX_STEPS) % MAX_STEPS;  // Wrap-around for offset (reversed the logic of offset so it rotates in the right direction)
+    case SETTING_OFFSET: {  // Offset 0..length-1, wraps around within the length (reversed so it rotates in the right direction)
+      int8_t len = channelLength(selected_menu);
+      int8_t offset = (currentConfig.offset[selected_menu] - changeDirection) % len;
+      currentConfig.offset[selected_menu] = offset < 0 ? offset + len : offset;
+      showValueBadge();
       break;
-    case SETTING_LIMIT:                                                                                                           // Limit
-      currentConfig.limit[selected_menu] = (currentConfig.limit[selected_menu] + changeDirection + MAX_PATTERNS) % MAX_PATTERNS;  // Wrap-around for limit
+    }
+    case SETTING_LIMIT:  // Length 1..16, stops at the ends (hits and offset follow in updateRythm())
+      currentConfig.limit[selected_menu] = constrain(currentConfig.limit[selected_menu] + changeDirection, 1, MAX_STEPS);
+      showValueBadge();
       break;
     case SETTING_MUTE:                                                         // Mute
       currentConfig.mute[selected_menu] = !currentConfig.mute[selected_menu];  // Toggle mute state
@@ -1169,19 +1188,6 @@ void drawSelectionIndicator(Setting select_menu) {
   }
 }
 
-void drawStepDots(const SlotConfiguration &currentConfig) {
-  if (showOverlay) return;
-  for (int k = 0; k < MAX_CHANNELS; k++) {
-    for (int j = 0; j < currentConfig.limit[k]; j++) {
-      int x_pos = X16(j % 16) + GX(k);
-      int y_pos = Y16(j % 16) + GY(k);
-      if (x_pos < 128 && y_pos < 64 && currentConfig.mute[k] == 0) {
-        display.drawPixel(x_pos, y_pos, WHITE);
-      }
-    }
-  }
-}
-
 void OLED_display() {
   static uint32_t last_refresh = 0;
   uint32_t current_time = millis();
@@ -1232,7 +1238,6 @@ void drawMainScreen() {
   if (selected_setting == SETTING_PROB) {
     drawProbabilityConfig();
   } else {
-    drawStepDots(currentConfig);
     drawEuclideanRhythms();
   }
 }
@@ -1254,110 +1259,105 @@ void drawOverlay() {
   }
 }
 
+// round(15 * sin(q * 90 / 64 degrees)), q = 0..64: a quarter turn of the 15 px step circle.
+const uint8_t pgm_sin15[65] PROGMEM = {
+  0, 0, 1, 1, 1, 2, 2, 3, 3, 3, 4, 4, 4, 5, 5, 5, 6, 6, 6, 7, 7, 7, 8, 8, 8, 9, 9, 9, 10, 10, 10, 10,
+  11, 11, 11, 11, 12, 12, 12, 12, 12, 13, 13, 13, 13, 13, 14, 14, 14, 14, 14, 14, 14, 14, 15, 15, 15, 15, 15, 15, 15, 15,
+  15, 15, 15
+};
+
+// 15 + 15 * sin(a), a = angle with 256 = full turn: x (or y) 0..30 on the step circle.
+static uint8_t circle15(uint8_t a) {
+  uint8_t q = a & 63;
+  if (a & 64) q = 64 - q;
+  uint8_t r = pgm_read_byte(&pgm_sin15[q]);
+  return (a & 128) ? 15 - r : 15 + r;
+}
+
+// Position of step i (0..n-1) of an n-step channel: the n steps evenly around a 15 px circle,
+// step 0 at the top, clockwise. Low byte x, high byte y (0..30), relative to the circle's top
+// left corner. For n = 16 these are exactly the 16 points of the release firmware.
+static uint16_t stepXY(uint8_t i, uint8_t n) {
+  uint8_t a = ((uint16_t)i * 256 + n / 2) / n;  // angle i / n turn, rounded
+  return circle15(a) | (uint16_t)circle15(a + 192) << 8;  // y = 15 - 15 * cos = 15 + 15 * sin(a - 90 degrees)
+}
+
+// The six channel circles: LIMIT dots evenly around the circle (step 0 at the top, clockwise),
+// lines connecting the hits and the playing step (filled on a hit). One pass per channel, no
+// point buffers (RAM).
 void drawEuclideanRhythms() {
   if (showOverlay) return;  // Exit
-  // draw hits line : 2~16hits if not muted
-  int buf_count = 0;
-  for (int k = 0; k < MAX_CHANNELS; k++) {  // Iterate over each channel
-    buf_count = 0;
-    // Collect the hit points
-    for (int m = 0; m < MAX_STEPS; m++) {
-      if (currentConfig.mute[k] == 0 && STEP_ON(k, m)) {
-        int x_pos = X16(m) + GX(k);
-        int y_pos = Y16(m) + GY(k);
-        if (x_pos < 128 && y_pos < 64) {
-          line_xbuf[buf_count] = x_pos;
-          line_ybuf[buf_count] = y_pos;
-          buf_count++;
-        }
-      }
-    }
-
-    // Draw the shape
-    for (int j = 0; j < buf_count - 1; j++) {
-      display.drawLine(line_xbuf[j], line_ybuf[j], line_xbuf[j + 1], line_ybuf[j + 1], WHITE);
-    }
-    if (buf_count > 0) {
-      display.drawLine(line_xbuf[0], line_ybuf[0], line_xbuf[buf_count - 1], line_ybuf[buf_count - 1], WHITE);
-    }
-  }
-
-  for (int j = 0; j < MAX_STEPS; j++) {  //line_buf reset
-    line_xbuf[j] = 0;
-    line_ybuf[j] = 0;
-  }
-
-  // draw hits line : 1hits if not muted
-  for (int k = 0; k < MAX_CHANNELS; k++) {  // Channel count
-    if (currentConfig.mute[k] == 0) {       // don't draw when muted
-      if (currentConfig.hits[k] == 1) {
-        int x1 = 15 + GX(k);
-        int y1 = 15 + GY(k);
-        int x2 = X16((currentConfig.offset[k] + 8) % 16) + GX(k);  // Adjust the offset to draw in the correct direction
-        int y2 = Y16(currentConfig.offset[k]) + GY(k);
-        if (x1 < 128 && y1 < 64 && x2 < 128 && y2 < 64) {
-          display.drawLine(x1, y1, x2, y2, WHITE);
-        }
-      }
-    }
-  }
-
-  //draw play step circle
-  for (int k = 0; k < MAX_CHANNELS; k++) {                                 //ch count
-    if (currentConfig.mute[k] == 0 && selected_setting != SETTING_PROB) {  //mute on = no display circle
-      if (!STEP_ON(k, playing_step[k])) {
-        display.drawCircle(X16(playing_step[k]) + GX(k), Y16(playing_step[k]) + GY(k), 2, WHITE);
-      }
-      if (STEP_ON(k, playing_step[k])) {
-        display.fillCircle(X16(playing_step[k]) + GX(k), Y16(playing_step[k]) + GY(k), 3, WHITE);
-      }
-    }
-  }
-
-  // Draw 'M' for muted channels
-  for (int k = 0; k < MAX_CHANNELS; k++) {
+  for (uint8_t k = 0; k < MAX_CHANNELS; k++) {
+    uint8_t gx = GX(k), gy = GY(k);
+    uint8_t n = currentConfig.limit[k];  // 1..16, kept in range by updateRythm()
+    uint16_t mask = stepMask[k];
+    // value badge on the channel being edited (HITS / OFFSET / LIMIT, or hits by press + turn)
+    bool badge = valueBadge && k == selected_menu && selected_setting <= SETTING_LIMIT;
     if (currentConfig.mute[k]) {
-      int centerX = GX(k) + 15;  // Center of the channel's area
-      int centerY = GY(k) + 15;
-      display.setCursor(centerX - 3, centerY - 4);  // Adjust cursor to center the 'M'
+      display.setCursor(gx + 12, gy + 11);  // 'M' in the centre of a muted channel
       display.print('M');
-    }
-  }
-
-  // draw channel info in edit mode, should be helpful while editing.
-  for (int ch = 0; ch < MAX_CHANNELS; ch++) {
-    int x_base = GX(ch);
-    int y_base = GY(ch) + 8;
-
-
-    // Draw hits info if not muted only
-    if (currentConfig.mute[ch] == 0 && currentConfig.hits[ch] > 9 && selected_setting != SETTING_LIMIT && selected_setting != SETTING_MUTE) {  // Display only if there is space in the UI
-      if (x_base + 10 < 120 && y_base < 56) {
-        display.setCursor(x_base + 10, y_base);  // Adjust position
-        display.print(currentConfig.hits[ch]);
-        display.setCursor(x_base + 13, y_base + 8);
-        display.println('H');
-      }
-    }
-
-    // draw selected parameter UI for currently active channel when editing
-    if (selected_setting != SETTING_TOP_MENU) {
-      switch (selected_setting) {
-        case SETTING_HITS: break;
-        case SETTING_OFFSET: break;
-        case SETTING_LIMIT:
-          if (currentConfig.limit[ch] > 0 && currentConfig.hits[ch] > 6) {
-            // draw line indicator from center to limit point
-            int x1 = 15 + GX(ch);
-            int y1 = 15 + GY(ch);
-            int x2 = X16(currentConfig.limit[ch] % 16) + GX(ch);
-            int y2 = Y16(currentConfig.limit[ch] % 16) + GY(ch);
-            if (x1 < 128 && y1 < 64 && x2 < 128 && y2 < 64) {
-              display.drawLine(x1, y1, x2, y2, WHITE);
-            }
+    } else {
+      // Dots, and lines from hit to hit (the last one back to the first)
+      uint8_t fx = 0, fy = 0, px = 0, py = 0, hitCount = 0;
+      uint16_t bit = 1;
+      for (uint8_t j = 0; j < n; j++, bit <<= 1) {
+        uint16_t p = stepXY(j, n);
+        uint8_t x = gx + (uint8_t)p, y = gy + (p >> 8);
+        display.drawPixel(x, y, WHITE);
+        if (mask & bit) {
+          if (hitCount++) {
+            display.drawLine(px, py, x, y, WHITE);
+          } else {
+            fx = x;
+            fy = y;
           }
-          break;
+          px = x;
+          py = y;
+        }
       }
+      if (hitCount == 1) {  // a single hit: line from the centre
+        fx = gx + 15;
+        fy = gy + 15;
+      }
+      if (hitCount) display.drawLine(fx, fy, px, py, WHITE);
+
+      // Playing step. After a reset or a shorter length step 0 comes next: shown on the last step.
+      uint8_t ps = playing_step[k];
+      if (ps >= n) ps = n - 1;
+      uint16_t p = stepXY(ps, n);
+      uint8_t x = gx + (uint8_t)p, y = gy + (p >> 8);
+      if ((mask >> ps) & 1) {
+        display.fillCircle(x, y, 3, WHITE);
+      } else {
+        display.drawCircle(x, y, 2, WHITE);
+      }
+
+      // Number of hits (if there is space in the UI)
+      if (currentConfig.hits[k] > 9 && selected_setting != SETTING_LIMIT && selected_setting != SETTING_MUTE && !badge) {
+        display.setCursor(gx + 10, gy + 8);
+        display.print(currentConfig.hits[k]);
+        display.setCursor(gx + 13, gy + 16);
+        display.print('H');
+      }
+    }
+
+    // Editing LIMIT: line from the centre to where the pattern starts over (step 0)
+    if (selected_setting == SETTING_LIMIT && currentConfig.hits[k] > 6) {
+      display.drawLine(gx + 15, gy + 15, gx + 15, gy, WHITE);  // step 0 is always at the top (15, 0)
+    }
+
+    // Value badge: the changed value, dark on a white rounded box in the centre of the circle
+    if (badge) {
+      uint8_t v = selected_setting == SETTING_OFFSET  ? currentConfig.offset[k]
+                  : selected_setting == SETTING_LIMIT ? currentConfig.limit[k]
+                                                      : currentConfig.hits[k];
+      uint8_t w = v > 9 ? 15 : 9;  // 1 or 2 digits + 2 px each side
+      uint8_t bx = gx + 15 - w / 2;
+      display.fillRoundRect(bx, gy + 10, w, 11, 2, WHITE);
+      display.setTextColor(BLACK);
+      display.setCursor(bx + 2, gy + 12);
+      display.print(v);
+      display.setTextColor(WHITE);
     }
   }
 }
@@ -1472,18 +1472,62 @@ void drawTempo() {
   }
 }
 
+// Euclidean rhythm E(hits, len) as a step mask, bit j = step j (len 1..16), rotated by rot
+// (0..len-1): step j plays step (j + rot) % len of the pattern. Bjorklund's algorithm as given by
+// Toussaint: start with `hits` groups "1" and `len - hits` groups "0", then append one remainder
+// group to each leading group until at most one remainder group is left. All groups of a kind are
+// equal, so each kind is kept as one bit pattern (first step in the highest bit) with its length and
+// count: integer only, no arrays, no recursion. For len 16 these are the patterns of the release
+// firmware's 16-step table. hits > len plays every step.
+static uint16_t euclidMask(uint8_t hits, uint8_t len, uint8_t rot) {
+  if (hits == 0) return 0;
+  uint16_t a = 1, b = 0;                         // leading group, remainder group
+  uint8_t la = 1, lb = 1;                        // their lengths
+  uint8_t ca = hits < len ? hits : len, cb = len - ca;  // their counts
+  while (cb > 1) {
+    uint16_t ab = ((unsigned)a << lb) | b;  // leading group followed by a remainder group
+    uint8_t lab = la + lb;
+    if (ca > cb) {  // leading groups left over: they are the new remainder
+      uint8_t left = ca - cb;
+      ca = cb;
+      cb = left;
+      b = a;
+      lb = la;
+    } else {
+      cb -= ca;
+    }
+    a = ab;
+    la = lab;
+  }
+  uint16_t p = 0;  // the pattern, step 0 in bit len - 1
+  while (ca--) p = ((unsigned)p << la) | a;
+  if (cb) p = ((unsigned)p << lb) | b;
+  // Rotate by rot and turn round (bit j = step j), one bit per step.
+  uint16_t top = 1u << (len - 1), in = top >> rot, out = 1, mask = 0;
+  for (uint8_t j = len; j; j--) {
+    if (p & in) mask |= out;
+    out <<= 1;
+    in >>= 1;
+    if (!in) in = top;
+  }
+  return mask;
+}
+
 void updateRythm() {
   uint16_t m[MAX_CHANNELS];
   uint8_t lim[MAX_CHANNELS], pr[MAX_CHANNELS], mutes = 0;
   for (uint8_t i = 0; i < MAX_CHANNELS; ++i) {
-    uint8_t hits = currentConfig.hits[i] < MAX_PATTERNS ? currentConfig.hits[i] : MAX_PATTERNS - 1;
-    uint8_t offset = currentConfig.offset[i] % MAX_STEPS;
-    uint16_t mask = 0;
-    for (uint8_t j = 0; j < MAX_STEPS; ++j) {
-      if (pgm_read_byte(&euc16[hits][(j + offset) % MAX_STEPS])) mask |= 1u << j;
-    }
-    m[i] = mask;
-    lim[i] = constrain(currentConfig.limit[i], 1, MAX_STEPS);
+    // Keep the settings in range: length 1..16, hits 0..length, offset 0..length-1. This also
+    // clamps what was loaded (slots saved by the release firmware, presets with lengths above 16)
+    // and what follows a shorter length.
+    uint8_t len = channelLength(i);
+    uint8_t hits = currentConfig.hits[i] < len ? currentConfig.hits[i] : len;
+    uint8_t offset = currentConfig.offset[i] % len;
+    currentConfig.limit[i] = len;
+    currentConfig.hits[i] = hits;
+    currentConfig.offset[i] = offset;
+    m[i] = euclidMask(hits, len, offset);
+    lim[i] = len;
     pr[i] = currentConfig.probability[i];
     if (currentConfig.mute[i]) mutes |= 1 << i;
   }
