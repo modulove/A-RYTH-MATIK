@@ -5,7 +5,7 @@
 #include <FastGPIO.h>
 
 /*
- * DualGrids - two Grids-style drum maps side by side (beta b1)
+ * Diptych - two Grids-style drum maps side by side (beta b1)
  *
  * Each half of the display is a 16 x 8 map. Every cell blends four EDM corner patterns of 32
  * steps (NW House, NE Techno, SW D&B / Breaks, SE Trap / Half-time) by its distance to the
@@ -47,7 +47,7 @@
  *          maps. Reset steps asks first. Anchor and Probability are in the menu too.
  * Everything (cursors, anchor, probabilities, menu) is saved 3 s after the last change.
  *
- * Start screen "DualGrids / beta b1" for 1.5 s; the clock, RST and the outputs already run.
+ * Start screen "Diptych / beta b1" for 1.5 s; the clock, RST and the outputs already run.
  */
 
 // Configuration flags
@@ -180,7 +180,7 @@ struct Grid {
 };
 
 // Settings, saved in EEPROM as one block (EEPROM.put = one page swap on the LGT8F).
-struct DualGridsSettings {
+struct DiptychSettings {
   char magic[4];        // "DGR1"
   uint8_t build;        // BUILD_FLAGS of the firmware that saved them
   uint8_t rotated;      // menu OLED: 0 / 180
@@ -621,7 +621,7 @@ static uint8_t inRange(uint8_t v, uint8_t lo, uint8_t hi, uint8_t def) {
 
 // Before the interrupts run: every field is checked on its own (a bad one keeps its default).
 void loadSettings() {
-  DualGridsSettings st;
+  DiptychSettings st;
   EEPROM.get(0, st);
   if (st.magic[0] != 'D' || st.magic[1] != 'G' || st.magic[2] != 'R' || st.magic[3] != '1') return;
   if (st.build == BUILD_FLAGS) {
@@ -643,7 +643,7 @@ void loadSettings() {
 }
 
 void saveSettings() {
-  DualGridsSettings st;
+  DiptychSettings st;
   st.magic[0] = 'D';
   st.magic[1] = 'G';
   st.magic[2] = 'R';
@@ -1336,8 +1336,8 @@ static void drawHoldBox() {
 static void drawIntro() {
   Adafruit_SSD1306 &d = hw.display;
   d.setTextSize(2);
-  d.setCursor(10, 18);
-  d.print(F("DualGrids"));
+  d.setCursor(22, 18);
+  d.print(F("Diptych"));
   d.setTextSize(1);
   d.setCursor(43, 42);
   d.print(F("beta b1"));

@@ -1,10 +1,12 @@
-# DualGrids
+# Diptych
+
+_Diptych was called DualGrids in beta b1._
 
 Two drum maps side by side, in the spirit of Mutable Instruments Grids: each half of the display
 is a map of drum patterns, a cursor on it picks the pattern, and each map plays bass drum, snare
 and hi-hat on three outputs. The two grids can share the clock or run as two independent sides.
 
-![DualGrids on the A-RYTH-MATIK display](img/DualGrids_OLED.gif)
+![Diptych on the A-RYTH-MATIK display](img/Diptych_OLED.gif)
 
 ## What it does
 
@@ -37,7 +39,7 @@ and hi-hat on three outputs. The two grids can share the clock or run as two ind
   thin mark = probability below 7, no mark = probability 0. The line under it marks the step
   that played last.
 
-At power-up it shows "DualGrids - beta b1" (1.5 s). The clock, RST and the outputs already run
+At power-up it shows "Diptych - beta b1" (1.5 s). The clock, RST and the outputs already run
 during this screen. Turning or pressing the encoder ends it early (and does what it always does).
 
 ## Controls
@@ -177,7 +179,7 @@ Building it yourself (Arduino IDE or arduino-cli):
   [AUTOMATED_BUILD.md](../../AUTOMATED_BUILD.md).
 
 ```
-arduino-cli compile -b arduino:avr:nano --build-property "build.extra_flags=-DSSD1306_NO_SPLASH" --build-property upload.maximum_size=29696 ARYTHMATIK_DualGrids
+arduino-cli compile -b arduino:avr:nano --build-property "build.extra_flags=-DSSD1306_NO_SPLASH" --build-property upload.maximum_size=29696 ARYTHMATIK_Diptych
 ```
 
 ## Credits

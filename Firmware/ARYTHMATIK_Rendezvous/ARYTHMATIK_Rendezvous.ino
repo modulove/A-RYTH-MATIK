@@ -5,7 +5,7 @@
 #include <FastGPIO.h>
 
 /*
- * Twin Paradox - a relativistic dual clock. beta b1.
+ * Rendezvous - a relativistic dual clock (after the Twin Paradox module of Geodesics). beta b1.
  *
  * Two twins share one master beat, but each completes its cycle in its own number of beats: the
  * reference twin in DurRef beats, the traveler in DurTrav beats. They meet when both cycles
@@ -427,7 +427,7 @@ static uint16_t tempoTop(uint8_t bpm) {
 // Start Timer1 (internal clock), Timer2 (trigger ends) and the CLK/RST handler.
 static void startClock() {
   ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
-    TCCR1A = 0;  // Arduino set Timer1 up for PWM on D9/D10; Twin Paradox doesn't use analogWrite()
+    TCCR1A = 0;  // Arduino set Timer1 up for PWM on D9/D10; Rendezvous doesn't use analogWrite()
     TCCR1B = 0;
     TCNT1 = 0;
     OCR1A = tempoTop(settings.bpm);
@@ -856,8 +856,7 @@ static void drawPopup(bool ext) {
 static void drawIntro() {
   Adafruit_SSD1306 &d = hw.display;
   d.setTextSize(2);
-  printAt(40, 2, F("TWIN"));
-  printAt(22, 20, F("PARADOX"));
+  printAt(4, 12, F("RENDEZVOUS"));
   d.setTextSize(1);
   for (uint8_t i = 0; i < 4; i++) d.drawRect(24 + i * 20, 40, 19, 5, WHITE);  // 4 beats
   for (uint8_t i = 0; i < 5; i++) d.drawRect(24 + i * 16, 47, 15, 5, WHITE);  // 5 beats
@@ -892,7 +891,7 @@ static bool drawScreen() {
   uint32_t now = millis();
 
   // Header: title, beat number, clock source, beat dot.
-  printAt(0, 0, F("TWIN PARADOX"));
+  printAt(0, 0, F("RENDEZVOUS"));
   printNumRight(99, 0, beats % 10000, 1);
   if (src == SRC_EXT && !ext) {  // EXT without a clock: blinks
     if ((now / 400) & 1) {
@@ -1175,7 +1174,7 @@ void setup() {
   i2cGuardBegin();  // a stuck display bus can no longer freeze the module
   hw.Init();
 
-  // Outputs and LEDs as outputs. Twin Paradox sets them itself (FastGPIO): libmodulove's rotated
+  // Outputs and LEDs as outputs. Rendezvous sets them itself (FastGPIO): libmodulove's rotated
   // pin table has OUT4 on D1 instead of D5.
   PinOut1::setOutputLow();
   PinOut2::setOutputLow();
@@ -1195,7 +1194,7 @@ void setup() {
   serialHello();
 #endif
 
-  // libmodulove's encoder (D2/D3, switch D12); Twin Paradox creates no second one on the same pins.
+  // libmodulove's encoder (D2/D3, switch D12); Rendezvous creates no second one on the same pins.
   hw.eb.setDebounceInterval(5);
   hw.eb.setMultiClickInterval(DCLICK_MS);
   hw.eb.setLongClickDuration(LONG_PRESS_MS);

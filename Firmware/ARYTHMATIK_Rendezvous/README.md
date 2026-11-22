@@ -1,10 +1,12 @@
-# Twin Paradox
+# Rendezvous
+
+_Rendezvous was called Twin Paradox in beta b1._
 
 A relativistic dual clock: two twins share one master beat, but each completes its cycle in its
 own number of beats. Now and then the traveler travels and its time runs differently, now and
 then the twins swap identities, and every so often they meet.
 
-![TwinParadox on the A-RYTH-MATIK display](img/TwinParadox_OLED.gif)
+![Rendezvous on the A-RYTH-MATIK display](img/Rendezvous_OLED.gif)
 
 ## What it does
 
@@ -35,7 +37,7 @@ The display:
 - At the bottom the six parameters. While an external clock drives the beats the BPM field shows
   the incoming tempo ("EXT 128").
 
-At power-up it shows "TWIN PARADOX - beta b1" for 1.5 s. The clock, RST and the outputs already
+At power-up it shows "RENDEZVOUS - beta b1" for 1.5 s. The clock, RST and the outputs already
 run during this screen. Turning or pressing the encoder ends it early (and does what it always
 does).
 
@@ -143,7 +145,7 @@ Building it yourself (Arduino IDE or arduino-cli):
   [AUTOMATED_BUILD.md](../../AUTOMATED_BUILD.md).
 
 ```
-arduino-cli compile -b arduino:avr:nano --build-property "build.extra_flags=-DSSD1306_NO_SPLASH" --build-property upload.maximum_size=29696 ARYTHMATIK_TwinParadox
+arduino-cli compile -b arduino:avr:nano --build-property "build.extra_flags=-DSSD1306_NO_SPLASH" --build-property upload.maximum_size=29696 ARYTHMATIK_Rendezvous
 ```
 
 ## Credits

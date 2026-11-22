@@ -19,8 +19,8 @@
 [submodule "Firmware/ARYTHMATIK_Fungi/src/libmodulove"]
 	path = Firmware/ARYTHMATIK_Fungi/src/libmodulove
 	url = https://github.com/awonak/libModulove.git
-[submodule "Firmware/ARYTHMATIK_DualGrids/src/libmodulove"]
-	path = Firmware/ARYTHMATIK_DualGrids/src/libmodulove
+[submodule "Firmware/ARYTHMATIK_Diptych/src/libmodulove"]
+	path = Firmware/ARYTHMATIK_Diptych/src/libmodulove
 	url = https://github.com/awonak/libModulove.git
 [submodule "Firmware/ARYTHMATIK_QuantumSequencer/src/libmodulove"]
 	path = Firmware/ARYTHMATIK_QuantumSequencer/src/libmodulove
@@ -28,8 +28,8 @@
 [submodule "Firmware/ARYTHMATIK_RedDots/src/libmodulove"]
 	path = Firmware/ARYTHMATIK_RedDots/src/libmodulove
 	url = https://github.com/awonak/libModulove.git
-[submodule "Firmware/ARYTHMATIK_TwinParadox/src/libmodulove"]
-	path = Firmware/ARYTHMATIK_TwinParadox/src/libmodulove
+[submodule "Firmware/ARYTHMATIK_Rendezvous/src/libmodulove"]
+	path = Firmware/ARYTHMATIK_Rendezvous/src/libmodulove
 	url = https://github.com/awonak/libModulove.git
 [submodule "Firmware/ARYTHMATIK_xRoads/src/libmodulove"]
 	path = Firmware/ARYTHMATIK_xRoads/src/libmodulove
