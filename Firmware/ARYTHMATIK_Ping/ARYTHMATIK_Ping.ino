@@ -328,6 +328,7 @@ Settings settings;
 uint8_t menuItem = P_MODE;  // parameter changed by press + turn
 uint8_t overlayItem;        // what the overlay shows
 uint16_t overlayUntil;  // millis() & 0xFFFF
+bool overlayOn;         // the overlay is up (the 16-bit end time alone would come back after 32.8 s)
 bool saveDue;
 uint16_t lastEditMs;
 
@@ -1055,10 +1056,14 @@ static int16_t turnAmount(EncoderButton &eb) {
 static void showOverlay(uint8_t item) {
   overlayItem = item;
   overlayUntil = millis() + OVERLAY_MS;
+  overlayOn = true;
 }
 
+// A 16-bit time difference only reads right within 32.8 s, so the overlay is switched off for
+// good as soon as it has run out: otherwise it would come back by itself when millis() wraps.
 static bool overlayVisible() {
-  return (int16_t)((uint16_t)millis() - overlayUntil) < 0;
+  if (overlayOn && (int16_t)((uint16_t)millis() - overlayUntil) >= 0) overlayOn = false;
+  return overlayOn;
 }
 
 static uint8_t nextParam(uint8_t item) {  // the next parameter of the running mode
