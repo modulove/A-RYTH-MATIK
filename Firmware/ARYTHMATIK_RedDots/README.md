@@ -168,3 +168,12 @@ arduino-cli compile -b arduino:avr:nano --build-property "build.extra_flags=-DSS
 Modulove. The drum map patterns are from Mutable Instruments Grids
 ([pichenettes/eurorack](https://github.com/pichenettes/eurorack), grids/resources.cc, GPLv3,
 (c) Emilie Gillet). Uses [libModulove](https://github.com/awonak/libModulove) by Adam Wonak.
+
+## License
+
+This firmware folder is licensed under the GNU General Public License v3.0 (or later), see
+[LICENSE](LICENSE), because it contains the drum map data of Mutable Instruments Grids, which is
+GPL-3.0 (Copyright 2011-2012 Émilie Gillet, from `grids/resources.cc` of
+[pichenettes/eurorack](https://github.com/pichenettes/eurorack)). The rest of this repository
+stays under the MIT license (LICENSE in the repository root). The complete source of this
+firmware is in this folder.
