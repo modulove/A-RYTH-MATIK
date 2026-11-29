@@ -11,7 +11,7 @@ bodies orbiting a gravity well. Every physics event fires a trigger.
 
 Choose the mode with the parameter MODE. Ping starts as the game.
 
-**PING** (the game)
+**PONG** (the game)
 
 - 1-3 balls fly through the court; ball 2 is 1.5 times and ball 3 0.75 times as fast as ball 1.
   You play the right paddle with the encoder, the computer plays the left one.
@@ -48,7 +48,7 @@ Each event fires a 10 ms trigger on its own output, and OUT6 fires on every even
 
 | Action | Function |
 |---|---|
-| Turn | PING: move your paddle (right side). PENDULUM: push the upper arm (turn clockwise = push clockwise). ORBIT: turn the orbits. |
+| Turn | PONG: move your paddle (right side). PENDULUM: push the upper arm (turn clockwise = push clockwise). ORBIT: turn the orbits. |
 | Click | show the selected parameter for 3 s; click again while it is shown for the next one |
 | Press + turn | change the selected parameter |
 | Long press (0.8 s) | new start with a new random pattern (shows NEW SERVE, NEW SWING or NEW ORBITS) |
@@ -60,11 +60,11 @@ Parameters:
 
 | Parameter | Mode | Range | First start | What it does |
 |---|---|---|---|---|
-| MODE | all | PING, PENDULUM, ORBIT | PING | which physics runs |
-| GRAVITY | PING | 0-9 | 3 | 0 = straight lines (the classic game), higher = stronger arcs |
-| BOUNCE | PING | 50-100 % in 5 % steps | 90 % | height a ball keeps per top or bottom hit |
-| BALLS | PING | 1-3 | 2 | number of balls |
-| SPEED | PING | 25-300 % in 25 % steps | 100 % | horizontal ball speed |
+| MODE | all | PONG, PENDULUM, ORBIT | PONG | which physics runs |
+| GRAVITY | PONG | 0-9 | 3 | 0 = straight lines (the classic game), higher = stronger arcs |
+| BOUNCE | PONG | 50-100 % in 5 % steps | 90 % | height a ball keeps per top or bottom hit |
+| BALLS | PONG | 1-3 | 2 | number of balls |
+| SPEED | PONG | 25-300 % in 25 % steps | 100 % | horizontal ball speed |
 | ENERGY | PENDULUM | 0-9 | 7 | how hard it swings: up to 6 regular, 7-9 chaotic with swings over the top |
 | LOWER ARM | PENDULUM | 50, 67, 80, 100, 125, 150, 200 % | 100 % | length of the lower arm compared to the upper one |
 | FRICTION | PENDULUM | 0-9 | 0 | 0 = swings at ENERGY forever, higher = the swing dies down faster, then gets a new push |
@@ -89,7 +89,7 @@ physics steps (at 16 that is 8 ticks per second).
 - **CLK:** while a clock pulse has come within the last 2 s, the physics follows the clock: each
   pulse runs STEPS/CLK physics steps, the first one exactly on the edge, the others spread evenly
   over the measured clock period. Without a clock it runs 128 steps per second. The centre line
-  (PING, PENDULUM) and the gate lines (ORBIT) are solid while a clock is followed and dashed when
+  (PONG, PENDULUM) and the gate lines (ORBIT) are solid while a clock is followed and dashed when
   running free. Pulses less than 1 ms apart are ignored. The physics runs at most 1000 steps
   per second (PENDULUM: 500, its steps take longer); with a faster clock and a high STEPS/CLK it
   runs fewer steps per pulse but still starts on every pulse.
@@ -99,7 +99,7 @@ physics steps (at 16 that is 8 ticks per second).
   away on the pulse that came up to 5 ms before the reset).
 - **Outputs** (10 ms triggers; a new event while a trigger is still high makes it longer):
 
-| Output | PING: a ball hits | PENDULUM | ORBIT: a body |
+| Output | PONG: a ball hits | PENDULUM | ORBIT: a body |
 |---|---|---|---|
 | OUT1 | the left wall (behind the computer's paddle) | the upper bob crosses the centre line | passes gate 1 (12 o'clock) |
 | OUT2 | the right wall (behind your paddle) | the lower bob crosses the centre line | passes gate 2 (3 o'clock) |
@@ -114,7 +114,7 @@ The channel LEDs follow the outputs; the CLK LED mirrors the CLK input.
 
 The parameters are saved 3 s after the last change (as soon as no trigger is high) and come back
 at power-up. Settings saved by earlier versions (GRAVITY to QUANTIZE) are kept; the new
-parameters start at their first-start values, and MODE starts at PING.
+parameters start at their first-start values, and MODE starts at PONG.
 
 ## Flashing
 

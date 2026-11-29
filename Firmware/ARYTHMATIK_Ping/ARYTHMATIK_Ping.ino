@@ -5,7 +5,7 @@
  *
  * Three physics modes (parameter MODE). Every event fires a 10 ms trigger, OUT6 fires on
  * every event.
- *   PING      the playable ping-pong game with gravity and bounce (default): 1-3 balls with
+ *   PONG      the playable ping-pong game with gravity and bounce (default): 1-3 balls with
  *             different speeds fly through the court.
  *               OUT1 left wall (behind the CPU paddle)   OUT4 CPU paddle
  *               OUT2 right wall (behind your paddle)     OUT5 your paddle
@@ -20,14 +20,14 @@
  *               OUT5 a body passes closest to the well
  *
  * Controls
- *   Turn               PING: move your paddle (right side). PENDULUM: push the upper arm.
+ *   Turn               PONG: move your paddle (right side). PENDULUM: push the upper arm.
  *                      ORBIT: turn all orbits, 1/16 turn per click.
  *   Click              show the selected parameter; click again for the next one
  *   Press + turn       change the selected parameter
  *   Long press (0.8 s) new start (new random pattern)
  *   CLK in             with a clock (a pulse within the last 2 s) the physics runs
  *                      STEPS/CLK steps per clock pulse, so the rhythms lock to the tempo;
- *                      without a clock it runs 128 steps per second. The centre line (PING,
+ *                      without a clock it runs 128 steps per second. The centre line (PONG,
  *                      PENDULUM) or the gate lines (ORBIT) are solid while a clock is followed.
  *                      At most 1000 steps per second (PENDULUM 500: a step takes ~0.8 ms).
  *   RST in             restart the current mode (same pattern again; with a clock it
@@ -35,8 +35,8 @@
  *                      5 ms before the reset)
  *
  * Parameters (saved 3 s after the last change); each mode shows only its own
- *   MODE      PING / PENDULUM / ORBIT
- *   PING      GRAVITY 0-9, BOUNCE 50-100%, BALLS 1-3, SPEED 25-300%
+ *   MODE      PONG / PENDULUM / ORBIT
+ *   PONG      GRAVITY 0-9, BOUNCE 50-100%, BALLS 1-3, SPEED 25-300%
  *             (the classic game: GRAVITY 0, BOUNCE 100%, BALLS 1, SPEED 100%)
  *   PENDULUM  ENERGY 0-9, LOWER ARM 50-200% (of the upper arm's length), FRICTION 0-9,
  *             SPEED 25-300%
@@ -73,7 +73,7 @@ enum Param : uint8_t {
   P_SHAPE, P_BODIES, P_RATIO, P_ROUND, P_DRIFT, P_COUNT
 };
 const uint8_t V2_PARAMS = 6;  // parameters saved by Ping/Pong v2
-enum Mode : uint8_t { M_PING, M_PENDULUM, M_ORBIT, M_COUNT };
+enum Mode : uint8_t { M_PONG, M_PENDULUM, M_ORBIT, M_COUNT };
 const uint8_t OVERLAY_NEW = P_COUNT;  // overlay item for the "NEW SERVE" message
 
 struct Settings {
@@ -86,7 +86,7 @@ struct Ball {
   int16_t vx, vy;  // 1/256 px per physics step
 };
 
-struct Game {      // PING
+struct Game {      // PONG
   Ball balls[3];
   int16_t cpuY;    // top of the CPU paddle, 1/256 px
   int16_t gravity, launchSpeed, restSpeed, vxBase, cpuSpeed;
@@ -128,9 +128,9 @@ const uint16_t SAVE_DELAY_MS = 3000;
 const uint16_t OVERLAY_MS = 3000;
 
 const uint8_t PARAM_MAX[P_COUNT] PROGMEM = { 9, 10, 2, 11, 12, 1, M_COUNT - 1, 9, 6, 9, 11, 9, 2, 7, 9, 9 };
-// gravity 3, 90%, 2 balls, 100%, 16 steps, off, PING, energy 7, 100%, no friction, 100%,
+// gravity 3, 90%, 2 balls, 100%, 16 steps, off, PONG, energy 7, 100%, no friction, 100%,
 // shape 4, 2 bodies, 2:3:4, 4 CLK, no drift
-const uint8_t PARAM_DEFAULT[P_COUNT] PROGMEM = { 3, 8, 1, 3, 7, 0, M_PING, 7, 3, 0, 3, 4, 1, 2, 3, 0 };
+const uint8_t PARAM_DEFAULT[P_COUNT] PROGMEM = { 3, 8, 1, 3, 7, 0, M_PONG, 7, 3, 0, 3, 4, 1, 2, 3, 0 };
 const char NAME_GRAVITY[] PROGMEM = "GRAVITY";
 const char NAME_BOUNCE[] PROGMEM = "BOUNCE";
 const char NAME_BALLS[] PROGMEM = "BALLS";
@@ -150,14 +150,14 @@ const char *const PARAM_NAMES[P_COUNT] PROGMEM = {
   NAME_GRAVITY, NAME_BOUNCE, NAME_BALLS, NAME_SPEED, NAME_STEPS, NAME_QUANT, NAME_MODE, NAME_ENERGY,
   NAME_ARM, NAME_FRICTION, NAME_SPEED, NAME_SHAPE, NAME_BODIES, NAME_RATIO, NAME_ROUND, NAME_DRIFT
 };
-const char MODE_PING[] PROGMEM = "PING";
+const char MODE_PONG[] PROGMEM = "PONG";
 const char MODE_PENDULUM[] PROGMEM = "PENDULUM";
 const char MODE_ORBIT[] PROGMEM = "ORBIT";
-const char *const MODE_NAMES[M_COUNT] PROGMEM = { MODE_PING, MODE_PENDULUM, MODE_ORBIT };
-const char NEW_PING[] PROGMEM = "NEW SERVE";
+const char *const MODE_NAMES[M_COUNT] PROGMEM = { MODE_PONG, MODE_PENDULUM, MODE_ORBIT };
+const char NEW_PONG[] PROGMEM = "NEW SERVE";
 const char NEW_PENDULUM[] PROGMEM = "NEW SWING";
 const char NEW_ORBIT[] PROGMEM = "NEW ORBITS";
-const char *const NEW_NAMES[M_COUNT] PROGMEM = { NEW_PING, NEW_PENDULUM, NEW_ORBIT };
+const char *const NEW_NAMES[M_COUNT] PROGMEM = { NEW_PONG, NEW_PENDULUM, NEW_ORBIT };
 // The parameters of each mode in menu order (P_COUNT = end of a shorter list)
 const uint8_t MENU_LEN = 8;
 const uint8_t MENUS[M_COUNT][MENU_LEN] PROGMEM = {
@@ -293,7 +293,7 @@ static union {  // one mode at a time; applySettings() and serve() set up the ru
   Pendulum pend;
   Orbit orb;
 };
-// the PING variables by their old names
+// the PONG variables by their old names
 #define balls game.balls
 #define cpuY game.cpuY
 #define gravity game.gravity
@@ -365,7 +365,7 @@ static int16_t icos(uint16_t a) {
   return isin(a + 0x4000);
 }
 
-// ---------- PING physics (interrupt context or inside ATOMIC_BLOCK) ----------
+// ---------- PONG physics (interrupt context or inside ATOMIC_BLOCK) ----------
 static int16_t ballSpeed(uint8_t i) {  // horizontal speed: ball 1 x1, ball 2 x1.5, ball 3 x0.75
   if (i == 1) return vxBase + (vxBase >> 1);
   if (i == 2) return vxBase - (vxBase >> 2);
@@ -923,7 +923,7 @@ static void startTimer() {  // inside ATOMIC_BLOCK
 }
 
 // ---------- settings ----------
-static void applyPing(const uint8_t *p) {
+static void applyPong(const uint8_t *p) {
   uint8_t gi = p[P_GRAVITY];
   int16_t g = pgm_read_byte(&GRAVITY_TABLE[gi]);
   int16_t launch = pgm_read_word(&LAUNCH_TABLE[gi]);
@@ -1007,7 +1007,7 @@ static void applySettings() {  // menu values -> physics
   } else if (m == M_ORBIT) {
     applyOrbit(p, k);
   } else {
-    applyPing(p);
+    applyPong(p);
   }
 }
 
