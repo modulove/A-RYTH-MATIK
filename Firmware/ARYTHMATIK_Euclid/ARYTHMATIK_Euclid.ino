@@ -2,7 +2,7 @@
  * @file ARYTHMATIK_Euclid.ino
  * @author Modulove & friends
  * @brief 6CH Eurorack (HAGIWO) euclidean Rhythm Generator
- * @version 0.2, beta b1
+ * @version 0.2, beta b2
  * @date 2024-04-23
  *
  * @copyright Copyright (c) 2025
@@ -11,6 +11,10 @@
  * (LIMIT, 1-16 steps, Bjorklund's algorithm), OFFSET rotates the pattern within that length.
  * Settings (EEPROM) are compatible with the release in both directions. A changed HITS / OFFSET /
  * LIMIT value shows briefly in the channel's circle.
+ *
+ * Beta b2: hidden settings screen for the encoder direction and the display rotation, saved in
+ * EEPROM (one byte at SETTINGS_ADDRESS), so one .hex serves every module. Open it by holding the
+ * button for 5 s without turning, or by holding it while powering on (3 s).
  *
  * Usage:
  *
@@ -31,6 +35,8 @@
  * - Short press: Toggle between menue options (right side) & left menue options (channel options)
  * - rotate CW: dial in individual channel values for Hits, Offset, Limit, Mute. Reset channel, randomize channel
  * - rotate CCW: quick access menue for sequence Reset & Mute
+ * - Hold 5 s (without turning), or hold while powering on (3 s): settings screen
+ *   (ENCODER normal / reversed, DISPLAY normal / 180 degrees, SAVE+EXIT)
  *
  * Boards:
  * - One .hex for the Arduino Nano (ATmega328P) and LGT8F328P Nano boards:
@@ -49,9 +55,16 @@
 #include <Wire.h>
 
 // Configuration flags
-//#define ENCODER_REVERSED
-//#define ROTATE_PANEL
+//#define ENCODER_REVERSED   // start with the encoder reversed (until the settings screen saves)
+//#define ROTATE_PANEL       // upside-down panel: swaps the jacks, starts with the display at 180 degrees
 //#define DISABLE_BOOT_LOGO
+
+// The display library adds its own splash logo (about 1.5 KB) unless SSD1306_NO_SPLASH is set,
+// as the release builds do. Without it, for example in a plain Arduino IDE build, the Euclid logo
+// is left out instead, so the build stays below 29,696 bytes and fits LGT8F328P boards too.
+#if !defined(SSD1306_NO_SPLASH) && !defined(DISABLE_BOOT_LOGO)
+#define DISABLE_BOOT_LOGO
+#endif
 
 #define NUM_MEMORY_SLOTS 20
 #define NUM_PRESETS 20
@@ -145,6 +158,16 @@ enum Setting {
 #define CONFIG_SIZE (sizeof(SlotConfiguration))
 #define LAST_USED_SLOT_ADDRESS (EEPROM_START_ADDRESS + NUM_MEMORY_SLOTS * CONFIG_SIZE)
 
+// Hidden settings screen: encoder direction and display rotation, one byte in EEPROM.
+// Address 1000: above the slots (20..939) and the last used slot (940..941), below the end of the
+// LGT8F EEPROM (1020 bytes). The byte is SETTINGS_TAG | the two setting bits; anything else
+// (0xFF = erased, data of another firmware) gives the defaults of this build (the compile flags).
+// The magic check (checkAndInitializeSettings()) leaves it alone.
+#define SETTINGS_ADDRESS 1000
+#define SETTINGS_TAG 0xB4
+const uint16_t SETTINGS_HOLD_MS = 5000;       // hold the button this long (without turning) to open it
+const uint16_t SETTINGS_BOOT_HOLD_MS = 3000;  // or hold it while powering on, until this time after power-up
+
 // Timing
 bool trg_in = false, old_trg_in = false, rst_in = false, old_rst_in = false;
 
@@ -222,12 +245,32 @@ byte step_cnt = 0;
 // Display Setup
 Adafruit_SSD1306 display(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, -1);
 
-// reverse encoder
-#ifdef ENCODER_REVERSED
-EncoderButton encoder(ENCODER_PIN1, ENCODER_PIN2, ENCODER_SW_PIN);
-#else
+// Encoder. The direction is a setting (turnIncrement()); ENCODER_REVERSED only sets its default.
 EncoderButton encoder(ENCODER_PIN2, ENCODER_PIN1, ENCODER_SW_PIN);
+
+// Settings screen state, one byte of RAM. Bits 0-1 are the settings (saved as they are),
+// bits 2-3 the page shown (0 = closed; page >> 2 is the setting bit the page changes),
+// bits 4-5 describe the current button press.
+#define CFG_ENC_REVERSED 0x01  // turn direction reversed (what the "reversed" build did)
+#define CFG_DISP_FLIPPED 0x02  // display at 180 degrees (= setRotation(2))
+#define CFG_SAVED 0x03
+#define CFG_PAGE 0x0C
+#define CFG_PAGE_ENC 0x04   // 1/3 ENCODER
+#define CFG_PAGE_DISP 0x08  // 2/3 DISPLAY
+#define CFG_PAGE_EXIT 0x0C  // 3/3 SAVE+EXIT
+#define CFG_TURNED 0x10     // turned during this press: press + turn never opens the settings screen
+#define CFG_BOOT_PRESS 0x20  // this press began at power-on (Bounce2 has no start time for it)
+#ifdef ENCODER_REVERSED
+#define CFG_DEFAULT_ENC CFG_ENC_REVERSED
+#else
+#define CFG_DEFAULT_ENC 0
 #endif
+#ifdef ROTATE_PANEL
+#define CFG_DEFAULT_DISP CFG_DISP_FLIPPED
+#else
+#define CFG_DEFAULT_DISP 0
+#endif
+uint8_t cfg;
 
 // Euclidean Sequencer Configuration with Rhythm Patterns
 // This configuration defines parameters for different rhythm presets typical of various music genres.
@@ -284,6 +327,8 @@ const PresetPattern defaultSlots[NUM_PRESETS] PROGMEM = {
 
 SlotConfiguration memorySlots[NUM_MEMORY_SLOTS], currentConfig;
 byte lastUsedSlot = 0;
+static_assert(LAST_USED_SLOT_ADDRESS + sizeof(int) <= SETTINGS_ADDRESS && SETTINGS_ADDRESS < 1020,
+              "the settings byte must not overlap the slots and must fit the LGT8F EEPROM");
 
 // 'Modulove_Logo', 128x30px // Optimized Boot Logo
 const unsigned char Modulove_Logo [] PROGMEM = {
@@ -455,7 +500,19 @@ void onOverlayTimeout(EncoderButton &eb) {
   disp_refresh = true;
 }
 
+// The encoder's turn, reversed by the ENCODER setting. Both rotation handlers read it here.
+static int turnIncrement() {
+  int i = encoder.increment();
+  return (cfg & CFG_ENC_REVERSED) ? -i : i;
+}
+
 void setup() {
+  // Settings screen values, before the display starts (the boot logo is drawn the right way up).
+  uint8_t saved = EEPROM.read(SETTINGS_ADDRESS);
+  cfg = (saved & ~CFG_SAVED) == SETTINGS_TAG ? saved & CFG_SAVED : CFG_DEFAULT_ENC | CFG_DEFAULT_DISP;
+  // Button held at power-on (the library read it as pressed when it started): that press has no
+  // start time in Bounce2, loop() times it from power-up instead.
+  if (encoder.isPressed()) cfg |= CFG_BOOT_PRESS;
 
   setupEncoder();
   initIO();
@@ -465,14 +522,16 @@ void setup() {
 
 #if !defined(DISABLE_BOOT_LOGO)
   drawAnimation();
+#else
+  display.clearDisplay();
+#endif
   // Show which chip was detected, so a board swap can be checked at a glance.
   display.setCursor(IS_LGT ? 37 : 34, 54);
   display.print(chipName());
   display.setCursor(43, 45);  // beta version, below the logo
-  display.print(F("BETA b1"));
+  display.print(F("BETA b2"));
   i2cGuardShow(display);
   delay(1200);
-#endif
 
   checkAndInitializeSettings();
 
@@ -503,6 +562,23 @@ void setup() {
 
 void loop() {
   encoder.update();  // Process Encoder & button updates
+
+  // Settings screen: hold the button 5 s without turning, or hold it while powering on (opens 3 s
+  // after power-up). It opens while the button is still down. The release after a 5 s hold arrives
+  // as a long click, which the settings screen ignores; after a power-on hold the library sends
+  // no click at all (it never saw that press begin). The power-on hold also reads the pin itself:
+  // when setup() ran past 3 s (first start fills the slots), the debounced state can still say
+  // "pressed" for a moment after the button was let go.
+  if (!encoder.isPressed()) {
+    cfg &= ~(CFG_TURNED | CFG_BOOT_PRESS);
+  } else if (!(cfg & (CFG_TURNED | CFG_PAGE))) {
+    if ((cfg & CFG_BOOT_PRESS) ? millis() >= SETTINGS_BOOT_HOLD_MS && !FastGPIO::Pin<ENCODER_SW_PIN>::isInputHigh()
+                               : encoder.currentDuration() >= SETTINGS_HOLD_MS) {
+      cfg |= CFG_PAGE_ENC;  // open on page 1
+      showOverlay = false;  // an open page (slot, preset, tempo) is closed
+      force_refresh = true;
+    }
+  }
 
   updateRythm();
 
@@ -625,10 +701,10 @@ void initDisplay() {
   display.setTextSize(1);
   display.setTextColor(WHITE);
 
-// Check if the panel should be rotated
-#ifdef ROTATE_PANEL
-  display.setRotation(2);  // Adjust rotation for upside down mounting
-#endif
+  // Display rotation from the settings (ROTATE_PANEL only sets its default). Everything is drawn
+  // through Adafruit GFX, so setRotation() turns every screen; it also survives the display
+  // re-init of the I2C guard (begin() keeps it), the SSD1306 remap commands would not.
+  display.setRotation(cfg & CFG_DISP_FLIPPED);  // 0, or 2 = 180 degrees
 
 #ifdef DEBUG
   // Display the firmware version and basic instructions when debugging
@@ -710,6 +786,16 @@ bool isClockRunning() {
 }
 
 void onEncoderClicked(EncoderButton &eb) {
+  if (cfg & CFG_PAGE) {  // settings screen: next page; on the last one save and close
+    if ((cfg & CFG_PAGE) == CFG_PAGE_EXIT) {
+      EEPROM.update(SETTINGS_ADDRESS, SETTINGS_TAG | (cfg & CFG_SAVED));  // writes only a change
+      cfg &= ~CFG_PAGE;
+    } else {
+      cfg += CFG_PAGE_ENC;  // next page
+    }
+    force_refresh = true;
+    return;
+  }
   if (!isClockRunning()) {
     force_refresh = true;
   }
@@ -754,6 +840,7 @@ void onEncoderClicked(EncoderButton &eb) {
 
 // now toggles the mute status of the selected channel when in SETTING_TOP_MENU
 void onEncoderLongClicked(EncoderButton &eb) {
+  if (cfg & CFG_PAGE) return;  // settings screen: the release of the hold that opened it
   if (!isClockRunning()) {
     force_refresh = true;
   }
@@ -796,9 +883,17 @@ void onEncoderLongClicked(EncoderButton &eb) {
 
 
 void onEncoderRotation(EncoderButton &eb) {
-  int increment = encoder.increment();  // Get the incremental change (could be negative, positive, or zero)
+  int increment = turnIncrement();  // Get the incremental change (could be negative, positive, or zero)
   if (increment == 0) return;
   disp_refresh = true;
+
+  if (cfg & CFG_PAGE) {  // settings screen: turning either way toggles the page's value, shown at once
+    uint8_t page = cfg & CFG_PAGE;
+    if (page != CFG_PAGE_EXIT) cfg ^= page >> 2;  // CFG_ENC_REVERSED or CFG_DISP_FLIPPED
+    display.setRotation(cfg & CFG_DISP_FLIPPED);  // 0 or 2: the settings screen is drawn turned already
+    force_refresh = true;
+    return;
+  }
 
   int acceleratedIncrement = increment * increment;  // Squaring the increment
   if (increment < 0) acceleratedIncrement = -acceleratedIncrement;
@@ -846,8 +941,13 @@ void onEncoderRotation(EncoderButton &eb) {
 }
 
 void onEncoderPressedRotation(EncoderButton &eb) {
-  int increment = encoder.increment();  // Get the incremental change (could be negative, positive, or zero)
+  int increment = turnIncrement();  // Get the incremental change (could be negative, positive, or zero)
   if (increment == 0) return;
+  cfg |= CFG_TURNED;  // a long press + turn must not open the settings screen
+  if (cfg & CFG_PAGE) {  // settings screen: same as turning without the press
+    onEncoderRotation(eb);
+    return;
+  }
   disp_refresh = true;
 
   int acceleratedIncrement = increment * increment;  // Squaring the increment for quicker adjustments
@@ -1202,17 +1302,43 @@ void OLED_display() {
 
   display.clearDisplay();
 
-  if (allMutedFlag) {
-    drawMuteScreen();
+  if (cfg & CFG_PAGE) {
+    drawSettings();
   } else {
-    drawMainScreen();
-  }
+    if (allMutedFlag) {
+      drawMuteScreen();
+    } else {
+      drawMainScreen();
+    }
 
-  if (showOverlay) {
-    drawOverlay();
+    if (showOverlay) {
+      drawOverlay();
+    }
   }
 
   i2cGuardShow(display);  // a stuck display bus no longer freezes the module
+}
+
+// Settings screen: one item per page in big letters, the value dark on white. Turning either way
+// toggles the value (works whichever way the encoder turns), a click goes to the next page.
+// Rows by line breaks (fewer setCursor() calls, flash): header y 0, item y 16, value y 32
+// (its bar, rows 31-46, is inverted after printing), help y 48 and 56.
+void drawSettings() {
+  uint8_t page = cfg & CFG_PAGE;
+  display.setCursor(0, 0);
+  display.print(F("SETTINGS "));
+  display.write('0' + (page >> 2));
+  display.print(F("/3\n\n"));
+  display.setTextSize(2);
+  if (page == CFG_PAGE_EXIT) {
+    display.print(F("SAVE+EXIT\n\n"));
+  } else {
+    display.print(page == CFG_PAGE_ENC ? F("ENCODER\n") : F("DISPLAY\n"));
+    display.print(!(cfg & (page >> 2)) ? F(" NORMAL\n") : page == CFG_PAGE_ENC ? F(" REVERSED\n") : F(" 180\xF7\n"));  // 0xF7: degree sign
+    display.fillRect(0, 31, SCREEN_WIDTH, 16, SSD1306_INVERSE);
+  }
+  display.setTextSize(1);
+  display.print(page == CFG_PAGE_EXIT ? F("click: save + exit\npower off: cancel") : F("turn: change\nclick: next"));
 }
 
 

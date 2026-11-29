@@ -4,9 +4,10 @@ Six-channel Euclidean rhythm generator, the main firmware of the A-RYTH-MATIK.
 
 ![Euclid on the A-RYTH-MATIK display](img/Euclid_OLED.gif)
 
-> **Beta b1** - real Euclidean rhythms: the hits are spread over the channel's length. See
-> [Beta b1](#beta-b1) for what changed compared with the release. The start screen shows
-> `BETA b1`.
+> **Beta b2** - real Euclidean rhythms: the hits are spread over the channel's length. New in b2:
+> a [settings screen](#settings-screen) for the encoder direction and the display rotation. See
+> [Beta b2](#beta-b2) and [Beta b1](#beta-b1) for what changed compared with the release. The
+> start screen shows `BETA b2`.
 
 ## What it does
 
@@ -26,7 +27,8 @@ shows the selected top-menu item, the left edge the channel parameter you are ed
 
 ## Controls
 
-Turn faster for bigger steps. A long press means hold for about 0.4 s, then release.
+Turn faster for bigger steps. A long press means hold for about 0.4 s, then release. Holding for
+5 s opens the [settings screen](#settings-screen) instead.
 
 ### Top menu
 
@@ -97,6 +99,33 @@ item.
 
 A click closes a page; it also closes by itself after 5 s without encoder activity.
 
+### Settings screen
+
+A hidden screen for two settings of the module itself: the encoder direction and the display
+rotation. They are saved in the module, so the normal file works on every module. You no longer
+need the `reversed` file.
+
+To open it, hold the button for 5 s without turning it. Or hold the button while you power the
+module on: the screen opens 3 s after power-on. Release the button when you see `SETTINGS`.
+
+| Page | Turn | Click |
+|---|---|---|
+| `ENCODER` | `NORMAL` / `REVERSED` | next page |
+| `DISPLAY` | `NORMAL` / `180°` | next page |
+| `SAVE+EXIT` | - | save and leave |
+
+- Turning either way switches the value, so it works even when the encoder turns the wrong way.
+  Each change shows at once: the display turns over as soon as you switch it.
+- `REVERSED` reverses the encoder, like the `reversed` file did.
+- `180°` turns the picture upside down. It does not swap the jacks: for an upside-down panel see
+  `ROTATE_PANEL` under [Flashing](#flashing).
+- Nothing is saved before `SAVE+EXIT`. Power off without it and the old settings come back.
+- The module keeps playing while the screen is open.
+- Without saved settings the module starts with the encoder and display normal (the `reversed`
+  file starts with the encoder reversed). The settings stay when the slots are filled anew (first
+  start, after another firmware). Another firmware can overwrite them; then the module starts
+  with these defaults again.
+
 ## Inputs and outputs
 
 | Jack | Function |
@@ -109,7 +138,8 @@ The channel LEDs flash with the hits. The CLK LED flashes on every step (interna
 
 ## Settings
 
-Nothing is saved automatically: save to a slot when you like what you hear.
+Nothing is saved automatically: save to a slot when you like what you hear. The encoder direction
+and the display rotation are saved on the [settings screen](#settings-screen).
 
 - A slot holds hits, offset, length, mute and probability of all six channels, plus the tempo
   and the clock source (internal / external).
@@ -118,6 +148,19 @@ Nothing is saved automatically: save to a slot when you like what you hear.
   Other firmware stores its settings in the same memory, so after running another firmware Euclid
   usually starts fresh like this.
 - The random advance setting is not saved.
+
+## Beta b2
+
+Changes compared with beta b1:
+
+- **Settings screen** for the encoder direction and the display rotation, saved in the module.
+  Hold the button for 5 s, or hold it while powering on. See [Settings screen](#settings-screen).
+- One file for every module: the encoder direction no longer needs the `reversed` file. That file
+  still works; it only starts with the encoder reversed until you save the settings screen.
+- A long press of 5 s or more now opens the settings screen. Shorter long presses work as before.
+- The start screen shows `BETA b2`.
+
+Slots and settings are compatible with b1 and the release in both directions.
 
 ## Beta b1
 
@@ -154,20 +197,24 @@ it to slot 11 if you like.
 
 The easiest way is the [A-RYTH-MATIK firmware uploader](https://dl.modulove.io/arythmatik/) in
 Chrome. The same file runs on an Arduino Nano and on LGT8F328P Nano boards; on an LGT8F328P
-board leave "Use new bootloader" unchecked. Each release also has a `reversed` file for modules
-whose encoder turns the wrong way round.
+board leave "Use new bootloader" unchecked. If the encoder turns the wrong way round, switch it on
+the [settings screen](#settings-screen); you don't need the `reversed` file any more.
 
 Building it yourself (Arduino IDE or arduino-cli):
 
 - Board "Arduino Nano"; for LGT8F328P boards choose the processor "ATmega328P (Old Bootloader)".
 - Libraries: FastGPIO (Pololu), EncoderButton, Adafruit GFX Library, Adafruit SSD1306.
-- Options: `ENCODER_REVERSED` (reverses the encoder), `ROTATE_PANEL` (upside-down panel),
-  `DISABLE_BOOT_LOGO`. Uncomment them at the top of the sketch or pass them as `-D` flags.
-- The release builds pass `-DSSD1306_NO_SPLASH`: it leaves out the display library's unused
-  splash logo (about 1.2 KB). Without it (for example in the Arduino IDE) the build still works,
-  it is just bigger.
+- Options: `ENCODER_REVERSED` (starts with the encoder reversed), `ROTATE_PANEL` (upside-down
+  panel: swaps CLK with RST and outputs 1-3 with 4-6, starts with the display at 180°),
+  `DISABLE_BOOT_LOGO`. Uncomment them at the top of the sketch or pass them as `-D` flags. A
+  setting saved on the settings screen wins over the first two.
+- The release builds pass `-DSSD1306_NO_SPLASH`: it leaves out the display library's own
+  splash logo (about 1.5 KB). Without it, for example in a plain Arduino IDE build, the sketch
+  leaves out the Euclid logo instead: you see the library's logo at power-up, then the version
+  and the chip as usual.
 - Builds for LGT8F328P boards must stay below 29,696 bytes, see
-  [AUTOMATED_BUILD.md](../../AUTOMATED_BUILD.md).
+  [AUTOMATED_BUILD.md](../../AUTOMATED_BUILD.md). Both the release build and a plain Arduino IDE
+  build stay below that, so the IDE build works on LGT8F328P boards too.
 
 ```
 arduino-cli compile -b arduino:avr:nano --build-property "build.extra_flags=-DSSD1306_NO_SPLASH" --build-property upload.maximum_size=29696 ARYTHMATIK_Euclid
