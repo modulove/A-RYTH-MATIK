@@ -53,8 +53,9 @@ uint8_t bounceField[2];  // Bounce field that turning changes: 0 = START, 1 = MI
 uint16_t lastUpdateTime = 0;  // low 16 bits of millis() are enough for the intervals here
 
 // ---------- trigger engine ----------
-// Side A = RST input, side B = CLK input. Both inputs are read by the pin-change interrupt and
-// each side owns one Timer1 compare channel (side A: OCR1A, side B: OCR1B) for its 12 ms pulse
+// Side A = CLK input, side B = RST input (the jack above each side's outputs). Both inputs are
+// read by the pin-change interrupt and each side owns one Timer1 compare channel (side A:
+// OCR1A, side B: OCR1B) for its 12 ms pulse
 // end, its swung step and its Bounce hits. So the two sides run at any tempo, independent of
 // each other and of the display (before, a display refresh blocked both sides for 25-47 ms).
 #if F_CPU > 20000000UL
@@ -183,8 +184,8 @@ void setup() {
   TCCR1B = T1_CS;
   TIMSK1 = 0;
   TIFR1 = (1 << OCF1A) | (1 << OCF1B) | (1 << TOV1);
-  sides[0].level = hw.rst.Read();
-  sides[1].level = hw.clk.Read();
+  sides[0].level = hw.clk.Read();
+  sides[1].level = hw.rst.Read();
   hw.AttachClockHandler(onInputChange);  // libmodulove calls it on every CLK/RST pin change
 
   // Set up encoder parameters
@@ -885,7 +886,7 @@ static void edge(uint8_t s) {
 
 // Called by libmodulove's pin-change interrupt on every CLK/RST change.
 static void onInputChange() {
-  uint8_t a = hw.rst.Read(), b = hw.clk.Read();
+  uint8_t a = hw.clk.Read(), b = hw.rst.Read();  // side A from CLK, side B from RST
   if (a && !sides[0].level) edge(0);
   if (b && !sides[1].level) edge(1);
   sides[0].level = a;
