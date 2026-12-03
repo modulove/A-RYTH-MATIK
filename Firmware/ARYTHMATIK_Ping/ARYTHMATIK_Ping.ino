@@ -1252,6 +1252,18 @@ static void thickLine(int16_t x0, int16_t y0, int16_t x1, int16_t y1) {  // 3 px
   }
 }
 
+// Filled dot of radius 2, 3 or 4: the same pixels as Adafruit_GFX::fillCircle (one vertical span
+// per column, centred), at a fraction of its code size. DOT_SPANS holds the half height of each
+// column by its distance from the centre, radius 2 from index 0, 3 from 3, 4 from 7.
+static const uint8_t DOT_SPANS[] PROGMEM = { 2, 2, 1, 3, 3, 2, 1, 4, 4, 3, 3, 1 };
+static void fillDot(int16_t x, int16_t y, uint8_t r) {
+  const uint8_t *h = DOT_SPANS + r * (r + 1) / 2 - 3;
+  for (int8_t dx = -r; dx <= r; dx++) {
+    uint8_t k = pgm_read_byte(&h[dx < 0 ? -dx : dx]);
+    hw.display.drawFastVLine(x + dx, y - k, 2 * k + 1, WHITE);
+  }
+}
+
 static void drawPendulum() {
   uint16_t a1, a2;
   int16_t lam;
@@ -1269,9 +1281,9 @@ static void drawPendulum() {
   int16_t x2 = x1 + scaled(isin(a2), l2), y2 = y1 + scaled(icos(a2), l2);
   thickLine(PIVOT_X, PIVOT_Y, x1, y1);
   thickLine(x1, y1, x2, y2);
-  d.fillCircle(PIVOT_X, PIVOT_Y, 2, WHITE);
-  d.fillCircle(x1, y1, 3, WHITE);
-  d.fillCircle(x2, y2, 4, WHITE);
+  fillDot(PIVOT_X, PIVOT_Y, 2);
+  fillDot(x1, y1, 3);
+  fillDot(x2, y2, 4);
 }
 
 // Screen point of an orbit: direction phi, true anomaly th, apoapsis at radius r.
@@ -1313,7 +1325,7 @@ static void drawOrbit() {
     d.setCursor(pgm_read_byte(&m[4]), pgm_read_byte(&m[5]));
     d.write('1' + g);
   }
-  d.fillCircle(WELL_X, WELL_Y, 4, WHITE);
+  fillDot(WELL_X, WELL_Y, 4);
   int16_t x, y;
   for (uint8_t i = 0; i < n; i++) {
     uint8_t r = pgm_read_byte(&ORBIT_RADIUS[n - 1][i]);
@@ -1324,7 +1336,7 @@ static void drawOrbit() {
       d.drawPixel(x, y, WHITE);
     }
     orbitPoint(phi[i], phi[i] - o, r, ecc, x, y);
-    d.fillCircle(x, y, 3, WHITE);
+    fillDot(x, y, 3);
   }
 }
 
