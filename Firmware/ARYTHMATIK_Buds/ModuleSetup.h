@@ -63,33 +63,38 @@ static void msFixLibOut4(HW &hw, uint8_t ms) {
   if (ms & MS_PANEL) hw.outputs[3].Init(5, 14);
 }
 
+// Texts of the setup screen: bar per page, values, hints.
+static const char MS_S0[] PROGMEM = "SETUP 1/3  ENCODER";
+static const char MS_S1[] PROGMEM = "SETUP 2/3  PANEL";
+static const char MS_S2[] PROGMEM = "SETUP 3/3  SAVE";
+static const char MS_S3[] PROGMEM = "TURN\nCLOCKWISE";
+static const char MS_S4[] PROGMEM = "NORMAL";
+static const char MS_S5[] PROGMEM = "REVERSED";
+static const char MS_S6[] PROGMEM = "UPSIDE\nDOWN";
+static const char MS_S7[] PROGMEM = "SAVE AND\nSTART";
+static const char MS_S8[] PROGMEM = "click: next";
+static const char MS_S9[] PROGMEM = "turn:flip click:next";
+static const char MS_SA[] PROGMEM = "click: save + start";
+static const char *const MS_STR[] PROGMEM = { MS_S0, MS_S1, MS_S2, MS_S3, MS_S4, MS_S5, MS_S6, MS_S7, MS_S8, MS_S9, MS_SA };
+
+template <class D>
+static void __attribute__((noinline)) msText(D &d, uint8_t x, uint8_t y, uint8_t size, uint8_t i) {
+  d.setCursor(x, y);
+  d.setTextSize(size);
+  d.print((const __FlashStringHelper *)pgm_read_word(&MS_STR[i]));
+}
+
 template <class D>
 static void msDraw(D &d, uint8_t page, uint8_t f, bool turned) {
   d.setRotation(f & MS_PANEL ? 2 : 0);
   d.clearDisplay();
   d.fillRect(0, 0, 128, 11, 1);
-  d.setTextSize(1);
   d.setTextColor(0);
-  d.setCursor(2, 2);
-  d.print(F("SETUP "));
-  d.write('1' + page);
-  d.print(page == 0 ? F("/3  ENCODER") : page == 1 ? F("/3  PANEL") : F("/3  SAVE"));
+  msText(d, 2, 2, 1, page);
   d.setTextColor(1);
-  d.setTextSize(2);
-  d.setCursor(0, 17);
-  const __FlashStringHelper *hint = F("click: next");
-  if (page == 0) {
-    d.print(!turned ? F("TURN\nCLOCKWISE") : (f & MS_ENC) ? F("REVERSED") : F("NORMAL"));
-  } else if (page == 1) {
-    d.print((f & MS_PANEL) ? F("UPSIDE\nDOWN") : F("NORMAL"));
-    hint = F("turn:flip click:next");
-  } else {
-    d.print(chipSettingsSaved() ? F("SAVE AND\nSTART") : F("START\n(NOT SAVED)"));
-    hint = F("click: save + start");
-  }
-  d.setTextSize(1);
-  d.setCursor(0, 56);
-  d.print(hint);
+  uint8_t v = page == 0 ? (!turned ? 3 : (f & MS_ENC) ? 5 : 4) : page == 1 ? ((f & MS_PANEL) ? 6 : 4) : 7;
+  msText(d, 0, 17, 2, v);
+  msText(d, 0, 56, 1, 8 + page);
   d.display();  // i2cGuardBegin() made every display transfer give up after 25 ms
 }
 
@@ -107,7 +112,7 @@ static __attribute__((noinline)) uint8_t msScreen(D &d, uint8_t f) {
   PORTD |= _BV(2) | _BV(3);
   uint8_t page = 0, ab = 3, lead = 3, low = 0;
   bool turned = false, down = true, armed = false, redraw = true;
-  uint16_t tb = millis();
+  uint8_t tb = millis();
   for (;;) {
     if (redraw) {
       msDraw(d, page, f, turned);
@@ -124,16 +129,15 @@ static __attribute__((noinline)) uint8_t msScreen(D &d, uint8_t f) {
         if (page == 0) {
           f = (f & ~MS_ENC) | (lead == 1 ? MS_ENC : 0);
           turned = true;
-          redraw = true;
         } else if (page == 1) {
           f ^= MS_PANEL;
-          redraw = true;
         }
+        redraw = page < 2;
       }
       ab = s;
     }
     bool p = MS_SW_DOWN();
-    if (p != down && (uint16_t)((uint16_t)millis() - tb) >= 30) {
+    if (p != down && (uint8_t)((uint8_t)millis() - tb) >= 30) {
       tb = millis();
       down = p;
       if (!p) {                // released; the release of the power-on hold only arms the button
