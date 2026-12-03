@@ -1,11 +1,12 @@
 #include "LGT8F_Compat.h"  // Nano + LGT8F328P from one .hex (chip setup, EEPROM) - must be the first include
+#include "ModuleSetup.h"  // encoder direction and panel orientation, saved for the whole module
 #include "src/libmodulove/arythmatik.h"
 #include <avr/pgmspace.h>
 #include <util/atomic.h>
 #include <FastGPIO.h>
 
 /*
- * Quantum Sequencer - clock divider / sequencer with negative time and time dilation (beta b1).
+ * Quantum Sequencer - clock divider / sequencer with negative time and time dilation (beta b2).
  *
  * 6 channels x 32 steps with physics-flavored chaos plus a rock-solid divider layer, so it can
  * actually drive a patch:
@@ -69,32 +70,16 @@
 // Configuration flags
 //#define ENCODER_REVERSED
 //#define ROTATE_PANEL
+// Both flags only give the start values until a module setup is saved (ModuleSetup.h: hold the
+// button while switching on).
 
 // The CI builds the reversed .hex with -DENCODER_REVERSED (REVERSE_ENCODER is accepted too).
 #if defined(REVERSE_ENCODER) && !defined(ENCODER_REVERSED)
 #define ENCODER_REVERSED
 #endif
 
-#ifdef ROTATE_PANEL
-// When panel is rotated
-#define CLK_BIT _BV(3)  // CLK in D11 = PB3
-#define RST_BIT _BV(5)  // RST in D13 = PB5
-typedef FastGPIO::Pin<8> PinOut1;
-typedef FastGPIO::Pin<9> PinOut2;
-typedef FastGPIO::Pin<10> PinOut3;
-typedef FastGPIO::Pin<5> PinOut4;
-typedef FastGPIO::Pin<6> PinOut5;
-typedef FastGPIO::Pin<7> PinOut6;
-typedef FastGPIO::Pin<0> PinLed1;
-typedef FastGPIO::Pin<1> PinLed2;
-typedef FastGPIO::Pin<17> PinLed3;
-typedef FastGPIO::Pin<14> PinLed4;
-typedef FastGPIO::Pin<15> PinLed5;
-typedef FastGPIO::Pin<16> PinLed6;
-#else
-// When panel is not rotated
-#define CLK_BIT _BV(5)  // CLK in D13 = PB5
-#define RST_BIT _BV(3)  // RST in D11 = PB3
+// Physical pins of the panel the normal way up. An upside-down panel (module setup) is handled in
+// writeOutputs() and onInputChange(): OUT1-3 / LED1-3 <-> OUT4-6 / LED4-6, CLK <-> RST.
 typedef FastGPIO::Pin<5> PinOut1;
 typedef FastGPIO::Pin<6> PinOut2;
 typedef FastGPIO::Pin<7> PinOut3;
@@ -107,7 +92,6 @@ typedef FastGPIO::Pin<16> PinLed3;
 typedef FastGPIO::Pin<0> PinLed4;  // LED4/LED5 share D0/D1 with the serial port
 typedef FastGPIO::Pin<1> PinLed5;
 typedef FastGPIO::Pin<17> PinLed6;
-#endif
 typedef FastGPIO::Pin<4> PinClkLed;
 
 using namespace modulove;
@@ -141,7 +125,7 @@ Arythmatik hw;
 
 // ---------- constants, types and state (the PC test compiles this part too) ----------
 #define FW_NAME "Quantum Sequencer"
-#define FW_VERSION "beta b1"
+#define FW_VERSION "beta b2"
 
 #define NUM_STEPS 32
 #define NUM_CHANNELS 6
@@ -291,9 +275,12 @@ static const int8_t SINE_Q[65] PROGMEM = {
 
 // ---------- outputs (interrupt side) ----------
 
+uint8_t ms;  // module setup: MS_ENC, MS_PANEL (ModuleSetup.h); set once in setup()
+
 // Six outputs and their LEDs, bit 0 = OUT1. FastGPIO writes are single sbi/cbi instructions:
-// fast, and safe next to the main loop.
+// fast, and safe next to the main loop. Upside-down panel: OUT1-3 <-> OUT4-6 with their LEDs.
 static inline void writeOutputs(uint8_t g) {
+  if (ms & MS_PANEL) g = ((g & 0x07) << 3) | ((g >> 3) & 0x07);
   PinOut1::setOutputValue(g & 0x01);
   PinLed1::setOutputValue(g & 0x01);
   PinOut2::setOutputValue(g & 0x02);
@@ -768,9 +755,11 @@ void onInputChange() {
   uint8_t rose = pins & ~pinsPrev;
   uint8_t changed = pins ^ pinsPrev;
   pinsPrev = pins;
-  if (changed & CLK_BIT) PinClkLed::setOutputValue(pins & CLK_BIT);  // CLK LED mirrors CLK in
-  if (rose & RST_BIT) onReset();  // reset first: a clock edge in the same interrupt is its step 0
-  if (rose & CLK_BIT) onClock();
+  uint8_t clkBit = (ms & MS_PANEL) ? _BV(3) : _BV(5);  // CLK in D13 = PB5 (turned panel: D11 = PB3)
+  uint8_t rstBit = (ms & MS_PANEL) ? _BV(5) : _BV(3);
+  if (changed & clkBit) PinClkLed::setOutputValue(pins & clkBit);  // CLK LED mirrors CLK in
+  if (rose & rstBit) onReset();  // reset first: a clock edge in the same interrupt is its step 0
+  if (rose & clkBit) onClock();
 }
 
 // Timer2: the end of the 20 ms triggers.
@@ -832,9 +821,7 @@ static void __attribute__((noinline)) saveSettings() {
 
 static int16_t turnIncrement(EncoderButton &eb) {
   int16_t inc = eb.increment();
-#ifndef ENCODER_REVERSED
-  inc = -inc;  // hw.eb is EncoderButton(2, 3); the other A-RYTH-MATIK firmware use (3, 2) as normal
-#endif
+  if (!(ms & MS_ENC)) inc = -inc;  // hw.eb counts the other way round than a normal encoder
   return inc;
 }
 
@@ -1294,12 +1281,9 @@ static bool drawScreen() {
 // ---------- end of display ----------
 
 void setup() {
-#ifdef ROTATE_PANEL
-  hw.config.RotatePanel = true;
-#endif
-#ifdef ENCODER_REVERSED
-  hw.config.ReverseEncoder = true;
-#endif
+  // Encoder direction and panel orientation (setup screen with the button held at power-on).
+  ms = moduleSetup(hw.display);
+  hw.config.RotatePanel = ms & MS_PANEL;  // libmodulove turns the display; the pins are set here
 
   bool loaded = loadSettings();
 

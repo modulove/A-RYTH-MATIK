@@ -116,12 +116,26 @@ The parameters are saved 3 s after the last change (as soon as no trigger is hig
 at power-up. Settings saved by earlier versions (GRAVITY to QUANTIZE) are kept; the new
 parameters start at their first-start values, and MODE starts at PONG.
 
+### Module setup
+
+Hold the encoder button while switching the module on: a setup screen opens before Ping starts.
+
+1. ENCODER: turn the knob clockwise. The screen finds out which encoder is fitted (encoders of
+   different batches turn the other way round) and shows NORMAL or REVERSED. Click.
+2. PANEL: turn to switch between NORMAL and UPSIDE DOWN. Upside down is for a module built for
+   the turned panel: the display is turned, CLK and RST swap, and OUT1-3 swap with OUT4-6 (with
+   their LEDs). Click.
+3. SAVE: click to save and start Ping. Switching off before that keeps the old setup.
+
+The setup is one byte in the EEPROM (address 1000) that every firmware with the setup screen
+reads, so the module keeps it when another firmware is flashed.
+
 ## Flashing
 
 The easiest way is the [A-RYTH-MATIK firmware uploader](https://dl.modulove.io/arythmatik/) in
 Chrome. The same file runs on an Arduino Nano and on LGT8F328P Nano boards; on an LGT8F328P
 board leave "Use new bootloader" unchecked. Each release also has a `reversed` file for modules
-whose encoder turns the wrong way round.
+whose encoder turns the wrong way round (or use the module setup).
 
 Building it yourself (Arduino IDE or arduino-cli):
 
@@ -129,8 +143,9 @@ Building it yourself (Arduino IDE or arduino-cli):
 - libModulove is a git submodule in `src/libmodulove`: clone the repository with
   `git clone --recursive` (or run `git submodule update --init`).
 - Libraries: EncoderButton, Adafruit GFX Library, Adafruit SSD1306.
-- Option: `ENCODER_REVERSED` reverses the encoder (pass it as a `-D` flag or add a `#define` at
-  the top of the sketch). Ping has no option for the upside-down panel.
+- Options: `ENCODER_REVERSED` and `ROTATE_PANEL` set the start values of the module setup until a
+  setup is saved (pass them as `-D` flags or add a `#define` at the top of the sketch). The module
+  setup also gives Ping the upside-down panel.
 - The release builds pass `-DSSD1306_NO_SPLASH`: it leaves out the display library's unused
   splash logo (about 1.5 KB). Without it (for example in the Arduino IDE) the build still fits
   an Arduino Nano, but it is too big for LGT8F328P boards.

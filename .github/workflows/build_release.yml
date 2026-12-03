@@ -56,6 +56,15 @@ jobs:
           # Every sketch carries its own copy (Arduino IDE sketch folders cannot share files).
           for f in */LGT8F_Compat.h; do cmp "$f" ARYTHMATIK_Euclid/LGT8F_Compat.h || { echo "::error::$f differs from ARYTHMATIK_Euclid/LGT8F_Compat.h"; exit 1; }; done
 
+      - name: Check ModuleSetup.h copies are identical
+        working-directory: ./Firmware
+        run: |
+          # The module setup (encoder direction, panel orientation) is one EEPROM byte that every
+          # firmware reads the same way, so all copies must be the same.
+          for f in */ModuleSetup.h; do cmp "$f" ARYTHMATIK_Buds/ModuleSetup.h || { echo "::error::$f differs from ARYTHMATIK_Buds/ModuleSetup.h"; exit 1; }; done
+          # EncoderLite.h (a smaller EncoderButton update()) is shared the same way.
+          for f in */EncoderLite.h; do cmp "$f" ARYTHMATIK_Ping/EncoderLite.h || { echo "::error::$f differs from ARYTHMATIK_Ping/EncoderLite.h"; exit 1; }; done
+
       - name: Check OledRle.h copies and generated frames
         working-directory: ./Firmware
         run: |

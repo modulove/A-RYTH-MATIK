@@ -46,7 +46,7 @@ edge. The display shows the generation that is playing; when the clock is fast i
 frames, and above about 40 steps per second it waits until the clock is slower (the outputs keep
 running).
 
-At power-up it shows "aColony - beta b1" for 1.5 s. The clock and the outputs already run;
+At power-up it shows "aColony - beta b2" for 1.5 s. The clock and the outputs already run;
 turning or pressing the encoder ends the screen early (and does what it always does).
 
 ## Controls
@@ -95,7 +95,6 @@ press + turn = change the selected value right away; hold or double click = back
 | ON EOC | SEED / RANDOM | SEED | the end of cycle goes back to the seed or to a random board |
 | TEMPO | 30-600 BPM | 120 | internal clock, 4 steps per beat |
 | CLK DIV | /1, /2, /4, /8 | /1 | external clock edges per step |
-| ENC DIR | NORM / REV | NORM | turns the encoder direction round |
 | TEST | | | output test: the outputs light one after the other; turn = choose one, click = back |
 | EXIT | | | back to the board |
 
@@ -140,9 +139,25 @@ flash), so while you mark many cells there is such a pause every 8 cells. On an 
 nothing pauses (the display stands still for a moment after RANDOM, KEEP or a clear while the
 seed is written).
 
+## Module setup
+
+Hold the encoder button while switching the module on: a setup screen opens before aColony starts.
+
+1. ENCODER: turn the knob clockwise. The screen finds out which encoder is fitted (encoders of
+   different batches turn the other way round) and shows NORMAL or REVERSED. Click.
+2. PANEL: turn to switch between NORMAL and UPSIDE DOWN. Upside down is for a module built for
+   the turned panel: the display is turned, CLK and RST swap, and OUT1-3 swap with OUT4-6 (with
+   their LEDs). Click.
+3. SAVE: click to save and start aColony. Switching off before that keeps the old setup.
+
+The setup is one byte in the EEPROM (address 1000) that every firmware with the setup screen
+reads, so the module keeps it when another firmware is flashed.
+
 ## Beta
 
-This is beta b1 for testers. To try in particular: clocks from slow to very fast with the
+This is beta b2 for testers. Beta b2 has the module setup (above) instead of the ENC DIR menu
+item: set the encoder direction there once. A direction saved by beta b1 is ignored. To try in
+particular: clocks from slow to very fast with the
 display in each view, RST together with the clock, editing the seed and the markers on an
 LGT8F328P board (the pauses mentioned above), and whether the controls feel right.
 
@@ -151,7 +166,7 @@ LGT8F328P board (the pauses mentioned above), and whether the controls feel righ
 The easiest way is the [A-RYTH-MATIK firmware uploader](https://dl.modulove.io/arythmatik/) in
 Chrome. The same file runs on an Arduino Nano and on LGT8F328P Nano boards; on an LGT8F328P
 board leave "Use new bootloader" unchecked. Each release also has a `reversed` file for modules
-whose encoder turns the wrong way round.
+whose encoder turns the wrong way round (or use the module setup).
 
 Building it yourself (Arduino IDE or arduino-cli):
 
@@ -159,8 +174,8 @@ Building it yourself (Arduino IDE or arduino-cli):
 - libModulove is a git submodule in `src/libmodulove`: clone the repository with
   `git clone --recursive` (or run `git submodule update --init`).
 - Libraries: FastGPIO (Pololu), EncoderButton, Adafruit GFX Library, Adafruit SSD1306.
-- Options: `ENCODER_REVERSED` (reverses the encoder), `ROTATE_PANEL` (upside-down panel).
-  Uncomment them at the top of the sketch or pass them as `-D` flags.
+- Options: `ENCODER_REVERSED` and `ROTATE_PANEL` set the start values of the module setup until a
+  setup is saved. Uncomment them at the top of the sketch or pass them as `-D` flags.
 - The release builds pass `-DSSD1306_NO_SPLASH`: it leaves out the display library's unused
   splash logo (about 1.5 KB). Without it (for example in the Arduino IDE) the build still fits
   an Arduino Nano, but it is too big for LGT8F328P boards.

@@ -1,4 +1,5 @@
 #include "LGT8F_Compat.h"  // Nano + LGT8F328P from one .hex (chip setup, EEPROM) - must be the first include
+#include "ModuleSetup.h"  // encoder direction and panel orientation, saved for the whole module
 /**
  * ARYTHMATIK Ping - physics rhythm generator for the A-RYTH-MATIK (libModulove).
  * Based on https://github.com/shveytank/Arduino_Pong_Game
@@ -56,7 +57,7 @@
  * (magic 0xB5, Ping/Pong v2), so those settings are kept; the others start at their defaults.
  */
 #include <util/atomic.h>
-#include <EncoderButton.h>
+#include "EncoderLite.h"  // EncoderButton with a smaller update()
 #include "src/libmodulove/arythmatik.h"
 
 using namespace modulove;
@@ -282,8 +283,9 @@ const uint16_t ECC_STEP_Q14 = 1229;   // eccentricity per SHAPE step (0.075)
 const uint8_t WELL_X = 64, WELL_Y = 32;
 const uint8_t ORBIT_R0 = 8;           // screen radius that stands for the well's centre
 
-const uint8_t CLK_BIT = 1 << 5;  // D13 = PB5
-const uint8_t RST_BIT = 1 << 3;  // D11 = PB3
+uint8_t ms;                // module setup: MS_ENC, MS_PANEL (ModuleSetup.h)
+// CLK in PINB: D13 = PB5 (D11 = PB3 with the panel upside down); RST is the other one
+#define clkBit ((ms & MS_PANEL) ? 1 << 3 : 1 << 5)
 
 Arythmatik hw;  // hw.display = OLED, hw.eb = encoder (pins 2, 3, switch 12)
 
@@ -908,10 +910,11 @@ static void onInputChange() {
   uint8_t pins = PINB;
   uint8_t changed = pins ^ inputPins;
   inputPins = pins;
-  if (changed & CLK_BIT) digitalWrite(CLOCK_LED, (pins & CLK_BIT) ? HIGH : LOW);
+  uint8_t clk = clkBit;
+  if (changed & clk) digitalWrite(CLOCK_LED, (pins & clk) ? HIGH : LOW);
   uint8_t rose = changed & pins;
-  if (rose & RST_BIT) restart(false);  // before the clock, so a reset on a clock edge starts on it
-  if (rose & CLK_BIT) clockPulse();
+  if (rose & (clk ^ 0x28)) restart(false);  // RST is the other bit; before the clock, so a reset on a clock edge starts on it
+  if (rose & clk) clockPulse();
 }
 
 static void startTimer() {  // inside ATOMIC_BLOCK
@@ -1046,11 +1049,7 @@ static void checkClockTimeout() {
 
 // ---------- encoder ----------
 static int16_t turnAmount(EncoderButton &eb) {
-#ifdef ENCODER_REVERSED
-  return eb.increment();
-#else
-  return -eb.increment();  // hw.eb has the pins in the ENCODER_REVERSED order
-#endif
+  return (ms & MS_ENC) ? eb.increment() : -eb.increment();  // hw.eb counts the other way round than a normal encoder
 }
 
 static void showOverlay(uint8_t item) {
@@ -1354,9 +1353,20 @@ static void drawFrame() {
   i2cGuardShow(d);  // never hangs on a stuck display bus
 }
 
+// The calls of EncoderButton's update() (EncoderLite.h): turn, press + turn, click, long press.
+struct EbHandlers : EbNone {
+  static void encoder(EncoderButton &eb) { onTurn(eb); }
+  static void encoderPressed(EncoderButton &eb) { onPressedTurn(eb); }
+  static void click(EncoderButton &eb) { onClick(eb); }
+  static void longPress(EncoderButton &eb) { onLongPress(eb); }
+};
+
 void setup() {
+  ms = moduleSetup(hw.display);  // setup screen with the button held at power-on; before the display is touched
+  hw.config.RotatePanel = ms & MS_PANEL;  // libmodulove turns the display and swaps CLK/RST and the outputs
   i2cGuardBegin();  // before the first display call
   hw.Init();        // outputs, inputs, display (includes a 1 s pause)
+  msFixLibOut4(hw, ms);
 
   loadSettings();
   uint16_t seed = chipRandomSeed();
@@ -1367,10 +1377,6 @@ void setup() {
   hw.eb.setMultiClickInterval(70);
   hw.eb.setLongClickDuration(800);
   hw.eb.setRateLimit(10);
-  hw.eb.setEncoderHandler(onTurn);
-  hw.eb.setEncoderPressedHandler(onPressedTurn);
-  hw.eb.setClickHandler(onClick);
-  hw.eb.setLongPressHandler(onLongPress);
 
   ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
     serve(true);
@@ -1381,7 +1387,7 @@ void setup() {
 }
 
 void loop() {
-  hw.eb.update();
+  ebUpdate<EbHandlers>(hw.eb);
   checkClockTimeout();
   saveSettingsWhenDue();
   drawFrame();

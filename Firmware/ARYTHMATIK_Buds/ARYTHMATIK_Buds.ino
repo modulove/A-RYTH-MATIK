@@ -1,4 +1,5 @@
 #include "LGT8F_Compat.h"  // Nano + LGT8F328P from one .hex (chip setup, EEPROM) - must be the first include
+#include "ModuleSetup.h"  // encoder direction and panel orientation, saved for the whole module
 #include "src/libmodulove/arythmatik.h"
 #include <avr/pgmspace.h>
 #include <FastGPIO.h>
@@ -161,15 +162,12 @@ struct SavedSettings {
 bool settingsDirty = false;
 uint16_t settingsChangedAt = 0;  // low 16 bits of millis()
 
+uint8_t ms;  // module setup: MS_ENC, MS_PANEL (ModuleSetup.h)
+
 void setup() {
-
-#ifdef ROTATE_PANEL
-  hw.config.RotatePanel = true;
-#endif
-
-#ifdef REVERSE_ENCODER
-  hw.config.ReverseEncoder = true;
-#endif
+  // Encoder direction and panel orientation (setup screen with the button held at power-on).
+  ms = moduleSetup(hw.display);
+  hw.config.RotatePanel = ms & MS_PANEL;  // libmodulove turns the display and swaps CLK/RST
 
   // Initialize the A-RYTH-MATIK peripherals.
   i2cGuardBegin();  // a stuck display bus can no longer freeze the module
@@ -613,9 +611,7 @@ uint8_t stepValue(uint8_t v, int delta, uint8_t lo, uint8_t hi) {
 void onEncoderRotation(EncoderButton& eb) {
   isEncoderIdle = false;
   int increment = encoder.increment();  // Get the incremental change (could be negative, positive, or zero)
-#ifndef ENCODER_REVERSED
-  increment = -increment;  // hw.eb counts the other way round than this sketch's normal build
-#endif
+  if (!(ms & MS_ENC)) increment = -increment;  // hw.eb counts the other way round than a normal encoder
   if (increment == 0) return;
 
   int acceleratedIncrement = increment * increment;  // Squaring the increment
@@ -674,22 +670,13 @@ static inline uint8_t rand100() {  // xorshift16, 0..99
     } \
   } while (0)
 static void setOut(uint8_t o, bool on) {
-  switch (o) {
-#ifdef ROTATE_PANEL
-    case 0: PAIR(8, 0); break;
-    case 1: PAIR(9, 1); break;
-    case 2: PAIR(10, 17); break;
-    case 3: PAIR(5, 14); break;
-    case 4: PAIR(6, 15); break;
-    case 5: PAIR(7, 16); break;
-#else
+  switch (msOut(o, ms)) {  // upside-down panel: OUT1-3 <-> OUT4-6
     case 0: PAIR(5, 14); break;
     case 1: PAIR(6, 15); break;
     case 2: PAIR(7, 16); break;
     case 3: PAIR(8, 0); break;
     case 4: PAIR(9, 1); break;
     case 5: PAIR(10, 17); break;
-#endif
   }
 }
 

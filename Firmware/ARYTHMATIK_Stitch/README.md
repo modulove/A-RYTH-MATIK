@@ -42,7 +42,7 @@ It combines **classic step programming** with **preset banks**, **repeat/switch 
 
 ### OLED
 - 128×64 SSD1306, **text mode** (U8x8)
-- Optional **180° flip** in the secret menu (includes logical IO remap)
+- Optional **180° flip** in the secret menu (includes logical IO remap); it is the panel setting of the [module setup](#module-setup)
 
 ---
 
@@ -219,8 +219,8 @@ This makes the RST jack a **performance macro input**.
 - **During runtime**: hold encoder button for ~5 seconds
 
 ### Items
-- **ROT**: OLED 0° / 180°
-- **ENC**: encoder direction CW / CCW
+- **ROT**: OLED 0° / 180° (panel upside down, see [Module setup](#module-setup))
+- **ENC**: encoder direction CW / CCW (see [Module setup](#module-setup))
 - **CLK**: default clock source EX / IN
 - **RIN**: default RST jack action (persistent default)
 - **TMO**: UI timeout in seconds (1–30)
@@ -228,8 +228,29 @@ This makes the RST jack a **performance macro input**.
 - **FACT(Hold)**: factory reset all EEPROM settings
 
 > Notes:
-> - Rotating the OLED also remaps logical IO (CLK/RST and output channel order) so the module behaves correctly when physically rotated. When set in the secret menu, the display flips at once but the IO remap only takes effect after the next power-up.
+> - Rotating the OLED also remaps logical IO (CLK/RST, and OUT1-3 with OUT4-6 together with their LEDs) so the module behaves correctly when physically rotated. Both the display and the IO remap change at once.
+> - FACT resets STITCH's own settings; the module setup (ROT, ENC) is kept, it belongs to the whole module.
 > - Some values (like the live `IN:` selection) are intentionally runtime-only.
+
+---
+
+## Module setup
+
+The encoder direction and the panel orientation are one setting for the whole module: a single byte
+in the EEPROM (address 1000) that every firmware with the module setup reads, so the module keeps
+it when another firmware is flashed. In the other firmwares you set it on a setup screen that
+opens when you hold the encoder button while switching the module on. STITCH has no such screen:
+its secret menu does the same job.
+
+1. ENCODER: item `ENC` of the [secret menu](#secret-menu): turn clockwise for CW, counter-clockwise
+   for CCW (CW is normal; CCW is for an encoder that turns the other way round).
+2. PANEL: item `ROT`: 0° for a normal module, 180° for a module built for the turned panel:
+   the display is turned, CLK and RST swap, and OUT1-3 swap with OUT4-6 (with their LEDs).
+3. Both are saved as soon as you change them.
+
+A module that was set up with an older STITCH keeps its `ROT` and `ENC` values: STITCH moves them
+into the shared setup once, at the first start (only if no module setup is saved yet and one of
+them was set).
 
 ---
 
@@ -243,7 +264,7 @@ STITCH persists:
 - fill enable + fill period
 - repeat/switch tokens
 - output mode
-- OLED flip + encoder direction
+- OLED flip + encoder direction: in the shared module setup byte (see [Module setup](#module-setup)), not in STITCH's own settings
 - UI timeout
 - default RST action (secret menu)
 
@@ -313,13 +334,14 @@ STITCH exposes a compact serial protocol for automation, testing, and preset man
 
 ## Flashing
 
-The easiest way is the [A-RYTH-MATIK firmware uploader](https://dl.modulove.io/arythmatik/#stitch-sequencer) in Chrome. The same file runs on an Arduino Nano and on LGT8F328P Nano boards; on an LGT8F328P board leave "Use new bootloader" unchecked.
+The easiest way is the [A-RYTH-MATIK firmware uploader](https://dl.modulove.io/arythmatik/#stitch-sequencer) in Chrome. It finds the board (Arduino Nano or LGT8F328P) by itself, and the same file runs on both.
 
-Encoder direction and display rotation are set in the secret menu (`ENC`, `ROT`), not when building: STITCH does not use the `ENCODER_REVERSED` or `ROTATE_PANEL` options (the `reversed` release file behaves like the normal one).
+The encoder direction and an upside-down panel are set in the [module setup](#module-setup) (secret menu items `ENC` and `ROT`); the `reversed` file of each release is only the start value for a module without a saved setup.
 
 Building it yourself (Arduino IDE or arduino-cli):
 - Board "Arduino Nano"; for LGT8F328P boards choose the processor "ATmega328P (Old Bootloader)".
 - Libraries: U8g2 (STITCH uses its U8x8 text mode), EncoderButton.
+- Options: `ENCODER_REVERSED` (encoder reversed) and `ROTATE_PANEL` (upside-down panel) set the start values for a module without a saved module setup; a saved module setup wins over both.
 - `-DSSD1306_NO_SPLASH` (used for the other firmware) is not needed: STITCH does not use the Adafruit display library.
 - Builds for LGT8F328P boards must stay below 29,696 bytes, see [AUTOMATED_BUILD.md](../../AUTOMATED_BUILD.md).
 

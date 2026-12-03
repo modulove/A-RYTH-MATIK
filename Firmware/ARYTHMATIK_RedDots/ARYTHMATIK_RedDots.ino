@@ -1,4 +1,5 @@
 #include "LGT8F_Compat.h"  // Nano + LGT8F328P from one .hex (chip setup, EEPROM) - must be the first include
+#include "ModuleSetup.h"  // encoder direction and panel orientation, saved for the whole module
 #include "src/libmodulove/arythmatik.h"
 #include <avr/pgmspace.h>
 #include <util/atomic.h>
@@ -43,7 +44,7 @@
  *   click         clock card: tempo, clock number since RST, MU, DA / DB
  *   double click  BIG BANG? - click within 3 s = yes (as RST, new stars), turn = no
  *   hold 0.75 s   settings menu (a bar at the bottom fills while holding)
- * Encoder in the settings menu (starfield left, list right: BPM DA DB MU O1..O6 ENG RT)
+ * Encoder in the settings menu (starfield left, list right: BPM DA DB MU O1..O6 ENG)
  *   turn          move the highlight; while editing: change the value (turn fast = bigger steps)
  *   click         edit on / off (the value is inverted and shown big with a bar)
  *   press + turn  coarse: BPM +-10, DA / DB 1 2 3 4 6 8 12 16 24 32, MU +-25
@@ -53,23 +54,19 @@
 
 // Configuration flags
 //#define ENCODER_REVERSED
-//#define ROTATE_PANEL  // RT is a setting; this only makes ON its value before the first save
+//#define ROTATE_PANEL
+// Both flags only give the start values until a module setup is saved (ModuleSetup.h: hold the
+// button while switching on).
 
 // The CI builds the reversed .hex with -DENCODER_REVERSED (REVERSE_ENCODER is accepted too).
 #if defined(REVERSE_ENCODER) && !defined(ENCODER_REVERSED)
 #define ENCODER_REVERSED
 #endif
 
-#ifdef ROTATE_PANEL
-#define DEFAULT_ROTATE 1
-#else
-#define DEFAULT_ROTATE 0
-#endif
-
-// Outputs and LEDs of the normal panel, bit 0 = OUT1. The rotated panel uses the same pins: its
-// OUT1-3 / LED1-3 are the normal OUT4-6 / LED4-6 and the other way round, and CLK and RST in are
-// swapped. RT can change at run time, so RedDots always drives these pins and swaps the halves
-// itself (libmodulove's rotated pin table also has OUT4 on D1 instead of D5).
+// Outputs and LEDs of the normal panel, bit 0 = OUT1. The upside-down panel (module setup) uses
+// the same pins: its OUT1-3 / LED1-3 are the normal OUT4-6 / LED4-6 and the other way round, and
+// CLK and RST in are swapped. RedDots always drives these pins and swaps the halves itself
+// (libmodulove's rotated pin table also has OUT4 on D1 instead of D5).
 typedef FastGPIO::Pin<5> PinOut1;
 typedef FastGPIO::Pin<6> PinOut2;
 typedef FastGPIO::Pin<7> PinOut3;
@@ -318,19 +315,19 @@ struct RedDotsSettings {
   uint8_t divB;     // DB 1..MAX_DIV
   uint8_t mu;       // MU 0..100, steps of 5
   uint8_t engine;   // ENGINE_GRIDS / ENGINE_RANDOM
-  uint8_t rotate;   // RT: 1 = rotated panel
+  uint8_t unused;   // was RT (rotated panel; now the module setup): always 0, old values ignored
   uint8_t mode[6];  // MODE_TRIGGER / MODE_GATE / MODE_FLIPFLOP per output
 };
 
 // Settings menu items (the list on the right), and what the popup box can show.
-enum : uint8_t { IT_TEMPO, IT_DA, IT_DB, IT_MU, IT_OUT1, IT_ENGINE = IT_OUT1 + 6, IT_RT, ITEM_COUNT };
+enum : uint8_t { IT_TEMPO, IT_DA, IT_DB, IT_MU, IT_OUT1, IT_ENGINE = IT_OUT1 + 6, ITEM_COUNT };
 #define POP_NONE 0xFF
 #define POP_INFO 0xFE  // clock card (click on the starfield)
 #define POP_BANG 0xFD  // "BIG BANG?" (double click on the starfield)
 
 Arythmatik hw;
 
-RedDotsSettings settings = { { 'R', 'D', 'T', '1' }, DEFAULT_BPM, 4, 6, 30, ENGINE_GRIDS, DEFAULT_ROTATE,
+RedDotsSettings settings = { { 'R', 'D', 'T', '1' }, DEFAULT_BPM, 4, 6, 30, ENGINE_GRIDS, 0,
                              { MODE_TRIGGER, MODE_TRIGGER, MODE_GATE, MODE_GATE, MODE_FLIPFLOP, MODE_FLIPFLOP } };
 bool settingsDirty = false;
 uint32_t settingsChangedAt;
@@ -338,7 +335,7 @@ uint32_t settingsChangedAt;
 // Shared between the interrupts and the main loop.
 volatile uint8_t outMask;          // outputs high right now, bit 0 = OUT1
 volatile uint8_t firedMask;        // outputs that fired since the display last looked
-volatile bool rotated;             // RT: rotated panel (outputs and CLK/RST in swapped)
+uint8_t ms;                        // module setup: MS_ENC, MS_PANEL (ModuleSetup.h); set once in setup()
 volatile bool extClock = false;    // a CLK rising edge came within the last 2 s
 volatile uint32_t extPeriodUs = 0; // time between the last two CLK edges, 0 = not known yet
 
@@ -384,7 +381,7 @@ uint16_t uiRng;             // xorshift16 for the twinkling (the interrupts have
 // Six outputs and their LEDs, bit 0 = OUT1. FastGPIO writes are single sbi/cbi instructions:
 // fast, and safe next to the main loop.
 static inline void writeOutputs(uint8_t g) {
-  if (rotated) g = (uint8_t)((g & 0x07) << 3) | (g >> 3);  // rotated OUT1-3 = the pins of OUT4-6
+  if (ms & MS_PANEL) g = (uint8_t)((g & 0x07) << 3) | (g >> 3);  // rotated OUT1-3 = the pins of OUT4-6
   PinOut1::setOutputValue(g & 0x01);
   PinLed1::setOutputValue(g & 0x01);
   PinOut2::setOutputValue(g & 0x02);
@@ -574,18 +571,6 @@ static void applyMode(uint8_t ch) {
   }
 }
 
-// RT: outputs and CLK/RST in move to the other jacks at once, the display turns.
-static void applyRotation() {
-  bool r = settings.rotate;
-  ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
-    rotated = r;
-    clkBit = r ? D11_BIT : D13_BIT;
-    rstBit = r ? D13_BIT : D11_BIT;
-    writeOutputs(outMask);
-  }
-  hw.display.setRotation(r ? 2 : 0);
-}
-
 static void applySettings() {
   ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
     params.divA = settings.divA;
@@ -596,7 +581,6 @@ static void applySettings() {
     for (uint8_t ch = 0; ch < 6; ch++) outMode[ch] = settings.mode[ch];
   }
   applyMutation();
-  applyRotation();
 }
 
 void loadSettings() {
@@ -608,7 +592,6 @@ void loadSettings() {
   if (st.divB >= 1 && st.divB <= MAX_DIV) settings.divB = st.divB;
   if (st.mu <= 100 && st.mu % 5 == 0) settings.mu = st.mu;
   if (st.engine <= ENGINE_RANDOM) settings.engine = st.engine;
-  if (st.rotate <= 1) settings.rotate = st.rotate;
   for (uint8_t ch = 0; ch < 6; ch++) {
     if (st.mode[ch] < MODE_COUNT) settings.mode[ch] = st.mode[ch];
   }
@@ -713,10 +696,6 @@ static void adjustItem(uint8_t it, int16_t inc, bool coarse, uint32_t dt) {
       settings.engine ^= 1;
       params.engine = settings.engine;
       break;
-    case IT_RT:  // any turn flips RT
-      settings.rotate ^= 1;
-      applyRotation();
-      break;
     default: {  // OUT1..OUT6: TRIG -> GATE -> F-FLIP
       uint8_t ch = it - IT_OUT1;
       int16_t m = ((int16_t)settings.mode[ch] + inc) % MODE_COUNT;
@@ -737,9 +716,7 @@ static void moveFocus(int16_t inc) {
 
 static int16_t turnInc(EncoderButton &eb) {
   int16_t inc = eb.increment();
-#ifndef ENCODER_REVERSED
-  inc = -inc;  // hw.eb is EncoderButton(2, 3); the other A-RYTH-MATIK firmware use (3, 2) as normal
-#endif
+  if (!(ms & MS_ENC)) inc = -inc;  // hw.eb counts the other way round than a normal encoder
   return inc;
 }
 
@@ -864,8 +841,7 @@ static void itemLabel(uint8_t it, char *s) {
     case IT_DA: strcpy_P(s, PSTR("DA")); break;
     case IT_DB: strcpy_P(s, PSTR("DB")); break;
     case IT_MU: strcpy_P(s, PSTR("MU")); break;
-    case IT_ENGINE: strcpy_P(s, PSTR("ENG")); break;
-    default: strcpy_P(s, PSTR("RT")); break;
+    default: strcpy_P(s, PSTR("ENG")); break;
   }
 }
 
@@ -880,7 +856,6 @@ static void itemValue(uint8_t it, char *s, bool full) {
       if (full) strcpy_P(s, settings.engine == ENGINE_GRIDS ? PSTR("GRIDS") : PSTR("RANDOM"));
       else strcpy_P(s, settings.engine == ENGINE_GRIDS ? PSTR("GRDS") : PSTR("RAND"));
       break;
-    case IT_RT: strcpy_P(s, settings.rotate ? PSTR("ON") : PSTR("OFF")); break;
     default: {
       uint8_t m = settings.mode[it - IT_OUT1];
       if (m == MODE_GATE) strcpy_P(s, PSTR("GATE"));
@@ -971,8 +946,8 @@ static void drawGauge(uint8_t it, uint8_t x, uint8_t y, uint8_t w) {
     case IT_DB: v = settings.divB; lo = 1; hi = MAX_DIV; break;
     case IT_MU: v = settings.mu; lo = 0; hi = 100; break;
     default: {  // options: one box each, the current one filled
-      uint8_t n = (it == IT_ENGINE || it == IT_RT) ? 2 : MODE_COUNT;
-      uint8_t cur = (it == IT_ENGINE) ? settings.engine : (it == IT_RT) ? settings.rotate : settings.mode[it - IT_OUT1];
+      uint8_t n = (it == IT_ENGINE) ? 2 : MODE_COUNT;
+      uint8_t cur = (it == IT_ENGINE) ? settings.engine : settings.mode[it - IT_OUT1];
       for (uint8_t k = 0; k < n; k++) {
         if (k == cur) d.fillRect(x + k * 10, y - 1, 7, 5, WHITE);
         else d.drawRect(x + k * 10, y - 1, 7, 5, WHITE);
@@ -1004,7 +979,6 @@ static __attribute__((noinline)) void drawPopup(uint8_t it, bool ext, uint32_t e
       case IT_DB: d.print(F("DIVIDER B")); break;
       case IT_MU: d.print(settings.engine == ENGINE_GRIDS ? F("MU/DENSITY") : F("MUTATION")); break;
       case IT_ENGINE: d.print(F("OUTS 1-3")); break;
-      case IT_RT: d.print(F("ROTATE")); break;
       default:
         d.print(F("OUT"));
         d.print((char)('1' + it - IT_OUT1));
@@ -1126,7 +1100,7 @@ static void drawIntro() {
   d.print(F("RedDots"));
   d.setTextSize(1);
   d.setCursor(43, 42);
-  d.print(F("beta b1"));
+  d.print(F("beta b2"));
   d.drawCircle(10, 22, 3, WHITE);
   d.drawPixel(10, 22, WHITE);
   d.drawCircle(117, 46, 2, WHITE);
@@ -1224,10 +1198,11 @@ static bool drawScreen() {
 }
 
 void setup() {
-#ifdef ENCODER_REVERSED
-  hw.config.ReverseEncoder = true;
-#endif
-  // hw.config.RotatePanel stays false: RedDots sets the pins and the display rotation itself (RT).
+  // Encoder direction and panel orientation (setup screen with the button held at power-on).
+  ms = moduleSetup(hw.display);
+  hw.config.RotatePanel = ms & MS_PANEL;  // libmodulove turns the display; RedDots sets the pins itself
+  clkBit = (ms & MS_PANEL) ? D11_BIT : D13_BIT;  // CLK in D13 = PB5 (turned panel: D11 = PB3)
+  rstBit = (ms & MS_PANEL) ? D13_BIT : D11_BIT;
 
   loadSettings();
   uint32_t seed = chipRandomSeed();
@@ -1269,7 +1244,7 @@ void setup() {
   hw.eb.setLongPressHandler(onLongPress);
   hw.eb.setIdleHandler(onIdle);
 
-  applySettings();  // also the display rotation (RT)
+  applySettings();
   startClock();     // clock, reset and the internal clock run from here on (also on the start screen)
   introUntil = millis() + INTRO_MS;
   bangFrames = BANG_FRAMES;  // the start screen opens with a big bang

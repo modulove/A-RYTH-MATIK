@@ -1,11 +1,12 @@
 #include "LGT8F_Compat.h"  // Nano + LGT8F328P from one .hex (chip setup, EEPROM) - must be the first include
+#include "ModuleSetup.h"  // encoder direction and panel orientation, saved for the whole module
 #include "src/libmodulove/arythmatik.h"
 #include <avr/pgmspace.h>
 #include <util/atomic.h>
 #include <FastGPIO.h>
 
 /*
- * xRoads - two events and a fate that may swap them (inspired by Geodesics Fate). beta b1.
+ * xRoads - two events and a fate that may swap them (inspired by Geodesics Fate). beta b2.
  *
  * Two fixed 16-step gate patterns stand in for the two event inputs (the A-RYTH-MATIK has no CV
  * inputs). On every clock a roll of fate decides whether the two events swap places: the chance
@@ -43,32 +44,16 @@
 //#define ENCODER_REVERSED
 //#define ROTATE_PANEL
 //#define TELEMETRY
+// Both flags only give the start values until a module setup is saved (ModuleSetup.h: hold the
+// button while switching on).
 
 // The CI builds the reversed .hex with -DENCODER_REVERSED (REVERSE_ENCODER is accepted too).
 #if defined(REVERSE_ENCODER) && !defined(ENCODER_REVERSED)
 #define ENCODER_REVERSED
 #endif
 
-#ifdef ROTATE_PANEL
-// When panel is rotated
-#define CLK_BIT _BV(3)  // CLK in D11 = PB3
-#define RST_BIT _BV(5)  // RST in D13 = PB5
-#define OUT1_PIN 8
-#define OUT2_PIN 9
-#define OUT3_PIN 10
-#define OUT4_PIN 5
-#define OUT5_PIN 6
-#define OUT6_PIN 7
-#define LED1_PIN 0
-#define LED2_PIN 1
-#define LED3_PIN 17
-#define LED4_PIN 14
-#define LED5_PIN 15
-#define LED6_PIN 16
-#else
-// When panel is not rotated
-#define CLK_BIT _BV(5)  // CLK in D13 = PB5
-#define RST_BIT _BV(3)  // RST in D11 = PB3
+// Physical pins of the panel the normal way up. An upside-down panel (module setup) is handled in
+// writeOutputs() and onInputChange(): OUT1-3 / LED1-3 <-> OUT4-6 / LED4-6, CLK <-> RST.
 #define OUT1_PIN 5
 #define OUT2_PIN 6
 #define OUT3_PIN 7
@@ -81,7 +66,6 @@
 #define LED4_PIN 0  // LED4/LED5 share D0/D1 with the serial port
 #define LED5_PIN 1
 #define LED6_PIN 17
-#endif
 typedef FastGPIO::Pin<OUT1_PIN> PinOut1;
 typedef FastGPIO::Pin<OUT2_PIN> PinOut2;
 typedef FastGPIO::Pin<OUT3_PIN> PinOut3;
@@ -211,9 +195,12 @@ uint32_t shownAt;                 // when it was latched (the flash and the ripp
 
 // ---------- outputs and steps (interrupt side) ----------
 
+uint8_t ms;  // module setup: MS_ENC, MS_PANEL (ModuleSetup.h); set once in setup()
+
 // Six outputs and their LEDs, bit 0 = OUT1. FastGPIO writes are single sbi/cbi instructions:
-// fast, and safe next to the main loop.
+// fast, and safe next to the main loop. Upside-down panel: OUT1-3 <-> OUT4-6 with their LEDs.
 static inline void writeOutputs(uint8_t g) {
+  if (ms & MS_PANEL) g = ((g & 0x07) << 3) | ((g >> 3) & 0x07);
   PinOut1::setOutputValue(g & 0x01);
   if (LED_FREE(LED1_PIN)) PinLed1::setOutputValue(g & 0x01);
   PinOut2::setOutputValue(g & 0x02);
@@ -302,9 +289,11 @@ void onInputChange() {
   uint8_t rose = pins & ~pinsPrev;
   uint8_t changed = pins ^ pinsPrev;
   pinsPrev = pins;
-  if (changed & CLK_BIT) PinClkLed::setOutputValue(pins & CLK_BIT);  // CLK LED mirrors CLK in
-  if (rose & RST_BIT) onReset();  // reset first: a clock edge in the same interrupt is its step
-  if (rose & CLK_BIT) onClock();
+  uint8_t clkBit = (ms & MS_PANEL) ? _BV(3) : _BV(5);  // CLK in D13 = PB5 (turned panel: D11 = PB3)
+  uint8_t rstBit = (ms & MS_PANEL) ? _BV(5) : _BV(3);
+  if (changed & clkBit) PinClkLed::setOutputValue(pins & clkBit);  // CLK LED mirrors CLK in
+  if (rose & rstBit) onReset();  // reset first: a clock edge in the same interrupt is its step
+  if (rose & clkBit) onClock();
 }
 
 // End of the 20 ms gates. The tick stops when no gate is left.
@@ -413,9 +402,7 @@ static int16_t floor10(int16_t x) {
 
 static int16_t encoderInc(EncoderButton &eb) {
   int16_t inc = eb.increment();
-#ifndef ENCODER_REVERSED
-  inc = -inc;  // hw.eb is EncoderButton(2, 3); the other A-RYTH-MATIK firmware use (3, 2) as normal
-#endif
+  if (!(ms & MS_ENC)) inc = -inc;  // hw.eb counts the other way round than a normal encoder
   return inc;
 }
 
@@ -653,7 +640,7 @@ static void drawIntro() {
   d.fillCircle(82, 42, 6, WHITE);
   d.drawLine(55, 37, 73, 47, WHITE);
   d.drawLine(55, 47, 73, 37, WHITE);
-  printAt(43, 55, F("beta b1"));
+  printAt(43, 55, F("beta b2"));
 }
 
 // Draw the screen and send it. False = not shown (try again).
@@ -853,12 +840,9 @@ static void telemetry() {
 #endif
 
 void setup() {
-#ifdef ROTATE_PANEL
-  hw.config.RotatePanel = true;
-#endif
-#ifdef ENCODER_REVERSED
-  hw.config.ReverseEncoder = true;
-#endif
+  // Encoder direction and panel orientation (setup screen with the button held at power-on).
+  ms = moduleSetup(hw.display);
+  hw.config.RotatePanel = ms & MS_PANEL;  // libmodulove turns the display; the pins are set here
 
   loadSettings();
 

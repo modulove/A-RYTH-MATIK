@@ -40,7 +40,7 @@ stay a circle. The other stars are points that twinkle now and then; in CSM DECA
 dark. The bar at the bottom shows the six outputs. A reset or a BIG BANG sends rings out from
 the middle.
 
-At power-up it shows "RedDots - beta b1" for 1.5 s. The clock and the outputs already run
+At power-up it shows "RedDots - beta b2" for 1.5 s. The clock and the outputs already run
 during this screen; an encoder action ends it early (and does what it always does).
 
 ## Controls
@@ -74,7 +74,6 @@ Menu items:
 | MU | 0-100, steps of 5 | 30 | mutation; with GRDS also the density of outs 1-3 |
 | O1-O6 | TRIG, GATE, FLIP | TRIG, TRIG, GATE, GATE, FLIP, FLIP | mode of each output. While an O row is highlighted, crosshairs mark that output's two stars |
 | ENG | GRDS, RAND | GRDS | outs 1-3: Grids drum map or the epoch rules (any turn switches) |
-| RT | ON, OFF | OFF (ON in the `ROTATE_PANEL` build) | upside-down panel: display, outputs and CLK / RST move at once (any turn switches) |
 
 A change of DA or DB keeps the engine's position: a step half-way through stays half-way. A new
 output mode starts with the output low.
@@ -106,13 +105,31 @@ it lights on every beat (every 4 clocks from clock 0).
 
 ## Settings
 
-Tempo, DA, DB, MU, the six output modes, engine and RT are saved 3 s after the last change (as
+Tempo, DA, DB, MU, the six output modes and the engine are saved 3 s after the last change (as
 soon as no trigger or gate is high, at the latest 2 s later) and come back at power-up. The
 epoch and the stars are not saved: the universe starts at clock 0 after power-up.
 
+### Module setup
+
+Hold the encoder button while switching the module on: a setup screen opens before RedDots starts.
+
+1. ENCODER: turn the knob clockwise. The screen finds out which encoder is fitted (encoders of
+   different batches turn the other way round) and shows NORMAL or REVERSED. Click.
+2. PANEL: turn to switch between NORMAL and UPSIDE DOWN. Upside down is for a module built for
+   the turned panel: the display is turned, CLK and RST swap, and OUT1-3 swap with OUT4-6 (with
+   their LEDs). Click.
+3. SAVE: click to save and start RedDots. Switching off before that keeps the old setup.
+
+The setup is one byte in the EEPROM (address 1000) that every firmware with the setup screen
+reads, so the module keeps it when another firmware is flashed.
+
 ## Beta
 
-This is beta b1: the concept firmware brought to the standard of the released A-RYTH-MATIK
+Beta b2: module setup: hold the button while switching on; the reversed file is no longer needed.
+The menu item RT is gone (the module setup turns the panel for every firmware); the settings
+saved by b1 are kept, only a saved RT is ignored.
+
+Beta b1: the concept firmware brought to the standard of the released A-RYTH-MATIK
 firmware, with its epochs, rules, display and settings kept. What is different:
 
 - The outputs switch in the clock interrupt and triggers and gates are ended by a timer (before:
@@ -131,8 +148,8 @@ firmware, with its epochs, rules, display and settings kept. What is different:
   fired), and triggers are always visible (before a 15 ms trigger was mostly too short to be
   drawn). Stars that don't fire are points now (before only visible when they twinkled).
 - MU starts at 30 (before 0, which left outs 1-3 silent with the default engine GRDS).
-- RT turns outputs and CLK / RST at once (before only the display, the rest after a restart);
-  it is off at the first start (before on).
+- An upside-down panel turns outputs and CLK / RST as well as the display (before only the
+  display, the rest after a restart).
 - Settings are saved 3 s after the last change (before when leaving the menu); older saved
   settings are not read.
 - One file for Nano and LGT8F328P boards and the display bus guard of the other firmware; much
@@ -141,9 +158,9 @@ firmware, with its epochs, rules, display and settings kept. What is different:
 ## Flashing
 
 The easiest way is the [A-RYTH-MATIK firmware uploader](https://dl.modulove.io/arythmatik/) in
-Chrome. The same file runs on an Arduino Nano and on LGT8F328P Nano boards; on an LGT8F328P
-board leave "Use new bootloader" unchecked. Each release also has a `reversed` file for modules
-whose encoder turns the wrong way round.
+Chrome. It finds the board (Arduino Nano or LGT8F328P) by itself, and the same file runs on both.
+The encoder direction and an upside-down panel are set in the module setup; the `reversed` file
+of each release is only the start value for a module without a saved setup.
 
 Building it yourself (Arduino IDE or arduino-cli):
 
@@ -151,8 +168,9 @@ Building it yourself (Arduino IDE or arduino-cli):
 - libModulove is a git submodule in `src/libmodulove`: clone the repository with
   `git clone --recursive` (or run `git submodule update --init`).
 - Libraries: FastGPIO (Pololu), EncoderButton, Adafruit GFX Library, Adafruit SSD1306.
-- Options: `ENCODER_REVERSED` (reverses the encoder), `ROTATE_PANEL` (RT is on at the first
-  start). Uncomment them at the top of the sketch or pass them as `-D` flags.
+- Options: `ENCODER_REVERSED` (encoder reversed) and `ROTATE_PANEL` (upside-down panel) set the
+  start values for a module without a saved setup; uncomment them at the top of the sketch or
+  pass them as `-D` flags. A saved module setup wins over both.
 - The release builds pass `-DSSD1306_NO_SPLASH`: it leaves out the display library's unused
   splash logo (about 1.2 KB). Without it (for example in the Arduino IDE) the build still works,
   it is just bigger.

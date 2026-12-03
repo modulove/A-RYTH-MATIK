@@ -27,11 +27,16 @@
 // Note: this affects performance and locks LED 4 & 5 on HIGH.
 // #define DEBUG
 
+// Start values for a module without a saved setup (ModuleSetup.h); a saved setup wins.
 // Flag for reversing the encoder direction.
 // #define ENCODER_REVERSED
 
-// Flag for using the panel upside down
+// Flag for using the panel upside down (PANEL_USD is the old name of ROTATE_PANEL).
+// #define ROTATE_PANEL
 // #define PANEL_USD
+#if defined(PANEL_USD) && !defined(ROTATE_PANEL)
+#define ROTATE_PANEL
+#endif
 
 int debug = 0; // 1 =on 0 =off
 
@@ -51,21 +56,18 @@ long interval = 1000;
 
 //EEPROM
 #include "LGT8F_Compat.h"  // Nano + LGT8F328P from one .hex (chip setup, EEPROM)
+#include "ModuleSetup.h"  // encoder direction and panel orientation, saved for the whole module
 #include <util/atomic.h>
 
 //Encoder setting
 #define  ENCODER_OPTIMIZE_INTERRUPTS //エンコーダノイズ対策
 #include <Encoder.h>
 
-// encoder & direction
-#ifdef ENCODER_REVERSED
-Encoder myEnc(2, 3);  // 2pin, 3pin is default
-#else
+// encoder: the count is negated in loop() when the module setup says "reversed"
 Encoder myEnc(3, 2);
-#endif
+uint8_t ms;  // module setup: MS_ENC, MS_PANEL (ModuleSetup.h)
 
 int oldPosition  = -999;
-int newPosition = -999;
 byte enc = 96; //選択中のエンコーダ。初回起動時はMANUAL表示
 byte enc_max = 105; //マニュアルモードではmax=99(16*6ch+option3+mute6)。AUTOでは11(MANUAL,genre,fillin,repeat,sw+mute6)
 unsigned int enc_bit = 0x00;//
@@ -256,6 +258,7 @@ void fillin_step();
 // CLK (D13 = PB5) and RST (D11 = PB3) are handled in the pin-change interrupt: step count,
 // AUTO pattern changes and the outputs happen at the edge. They used to be polled by the
 // loop, and an OLED redraw (45-80 ms) kept the gates high until the loop ran again.
+// Upside-down panel (module setup): CLK and RST swap, so CLK is D11 = PB3 and RST is D13 = PB5.
 #define CLK_PB_BIT 5  // D13, PCINT5
 #define RST_PB_BIT 3  // D11, PCINT3
 volatile byte displayFlag = 0;  // a step or a reset happened: the loop redraws the OLED
@@ -265,7 +268,9 @@ byte pinbLast = 0;              // PINB at the previous pinChange() (CLK/RST low
 // OUT1..OUT6 = D5, D6, D7, D8, D9, D10 (PD5..PD7, PB0..PB2); channel LEDs CH1..CH6 =
 // A0, A1, A2 (PC0..PC2), D0, D1 (PD0, PD1), A3 (PC3). Bit i of m = channel i + 1.
 // Port-wide read-modify-write: call with interrupts off (interrupt or ATOMIC_BLOCK).
+// Upside-down panel: OUT1-3 <-> OUT4-6 with their LEDs, the mask is rotated by 3 bits.
 static void writeOutputs(byte m) {
+ if (ms & MS_PANEL) m = ((m << 3) | (m >> 3)) & 0x3F;
  PORTD = (PORTD & 0x1C) | ((m & 0x07) << 5) | ((m >> 3) & 0x03);
  PORTB = (PORTB & 0xF8) | ((m >> 3) & 0x07);
  PORTC = (PORTC & 0xF0) | (m & 0x07) | ((m >> 2) & 0x08);
@@ -343,15 +348,17 @@ static void pinChange() {
  byte b = PINB;
  byte rise = b & ~pinbLast;
  pinbLast = b;
- clock_in = (b >> CLK_PB_BIT) & 1;
+ byte clkBit = (ms & MS_PANEL) ? _BV(RST_PB_BIT) : _BV(CLK_PB_BIT);
+ byte rstBit = clkBit ^ (_BV(CLK_PB_BIT) | _BV(RST_PB_BIT));
+ clock_in = (b & clkBit) ? 1 : 0;
 
  //--------------外部クロック入力検出,カウント----------------
- if (rise & _BV(CLK_PB_BIT)) {
+ if (rise & clkBit) {
    step_count++;
    displayFlag = 1;  // OLEDの更新はクロック入ったタイミングのみ
  }
 
- if (rise & _BV(RST_PB_BIT)) {
+ if (rise & rstBit) {
    step_count = 0;
    displayFlag = 1;
  }
@@ -405,14 +412,13 @@ static void loadSteps() {
 
 
 void setup() {
+ // Encoder direction and panel orientation (setup screen with the button held at power-on).
+ ms = moduleSetup(display);
+
  // ディスプレイの初期化
  i2cGuardBegin();  // free a stuck I2C bus, I2C calls give up after 25 ms
  display.begin(SSD1306_SWITCHCAPVCC, 0x3C);
- #ifdef PANEL_USD
- display.setRotation(2);  // 180 degree rotation for upside-down use
- #else
- display.setRotation(0);  // Normal orientation
- #endif
+ display.setRotation((ms & MS_PANEL) ? 2 : 0);  // 180 degrees for the upside-down panel
  pinMode(11, INPUT); //RST
  pinMode(12, INPUT_PULLUP); //BUTTON
  pinMode(5, OUTPUT); //CH1
@@ -467,7 +473,8 @@ void loop() {
  }
 
  //-----------ロータリーエンコーダ読み取り----------------
- newPosition = myEnc.read();
+ int newPosition = myEnc.read();
+ if (ms & MS_ENC) newPosition = -newPosition;  // reversed encoder (was Encoder(2, 3))
 
  if ( newPosition + 2  < oldPosition ) {//左回し
    oldPosition = newPosition;

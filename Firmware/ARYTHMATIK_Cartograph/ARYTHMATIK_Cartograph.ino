@@ -1,4 +1,6 @@
 #include "LGT8F_Compat.h"  // Nano + LGT8F328P from one .hex (chip setup, EEPROM) - must be the first include
+#include "ModuleSetup.h"  // encoder direction and panel orientation, saved for the whole module
+#include "EncoderLite.h"  // EncoderButton with a smaller update()
 #include "src/libmodulove/arythmatik.h"
 #include <avr/pgmspace.h>
 #include <util/atomic.h>
@@ -6,7 +8,7 @@
 #include "GridsPattern.h"  // Grids' drum map and pattern generator (Emilie Gillet, GPL-3.0)
 
 /*
- * Cartograph - the drum mode of Mutable Instruments Grids for the A-RYTH-MATIK (beta b1)
+ * Cartograph - the drum mode of Mutable Instruments Grids for the A-RYTH-MATIK (beta b2)
  * Based on Mutable Instruments Grids by Émilie Gillet, GPL-3.0; port for the A-RYTH-MATIK by Modulove.
  *
  * Copyright 2011-2012 Emilie Gillet (Grids: pattern generator, drum map, see GridsPattern.h)
@@ -53,44 +55,28 @@
  *   After dice or Init, a double click within 5 s undoes it.
  * Menu: turn = choose, click = edit (turn = value, click = done) or do it, press + turn = quick
  *   change, hold = back, 10 s untouched = back. Items: Tempo, Clock in (4 / 8 / 24 ppqn), Swing,
- *   Trigger (1 / 5 / 10 / 20 ms, gate), Encoder (direction), Reset step, Save now, Init all (asks
+ *   Trigger (1 / 5 / 10 / 20 ms, gate), Reset step, Save now, Init all (asks
  *   first; can be undone), Exit.
  * Everything is saved 3 s after the last change. On an LGT8F (an EEPROM write stops that chip for
  * ~46 ms) only while no output is high and, with an external clock, only in a gap of 55 ms or
  * more before the next clock edge.
  *
- * Start screen "Cartograph / beta b1" for 1.5 s; the clock, RST and the outputs already run.
+ * Encoder direction and panel orientation: module setup (hold the button at power-on), ModuleSetup.h.
+ * Start screen "Cartograph / beta b2" for 1.5 s; the clock, RST and the outputs already run.
  */
 
-// Configuration flags
-//#define ENCODER_REVERSED
-//#define ROTATE_PANEL
-
-// The CI builds the reversed .hex with -DENCODER_REVERSED (REVERSE_ENCODER is accepted too).
+// Encoder direction and panel orientation come from the module setup (ModuleSetup.h): hold the
+// button at power-on. The build options ENCODER_REVERSED and ROTATE_PANEL (REVERSE_ENCODER is
+// accepted too) only give the start values for a module without a saved setup.
 #if defined(REVERSE_ENCODER) && !defined(ENCODER_REVERSED)
 #define ENCODER_REVERSED
 #endif
 
-#ifdef ROTATE_PANEL
-// When panel is rotated
-#define CLK_BIT _BV(3)  // CLK in D11 = PB3
-#define RST_BIT _BV(5)  // RST in D13 = PB5
-typedef FastGPIO::Pin<8> PinOut1;
-typedef FastGPIO::Pin<9> PinOut2;
-typedef FastGPIO::Pin<10> PinOut3;
-typedef FastGPIO::Pin<5> PinOut4;
-typedef FastGPIO::Pin<6> PinOut5;
-typedef FastGPIO::Pin<7> PinOut6;
-typedef FastGPIO::Pin<0> PinLed1;
-typedef FastGPIO::Pin<1> PinLed2;
-typedef FastGPIO::Pin<17> PinLed3;
-typedef FastGPIO::Pin<14> PinLed4;
-typedef FastGPIO::Pin<15> PinLed5;
-typedef FastGPIO::Pin<16> PinLed6;
-#else
-// When panel is not rotated
-#define CLK_BIT _BV(5)  // CLK in D13 = PB5
-#define RST_BIT _BV(3)  // RST in D11 = PB3
+uint8_t ms;                // module setup: MS_ENC, MS_PANEL
+// CLK in PINB: D13 = PB5 (D11 = PB3 with the panel upside down); RST is the other one
+#define clkBit ((ms & MS_PANEL) ? _BV(3) : _BV(5))
+// Output pins of the normal panel. An upside-down panel swaps OUT1-3 with OUT4-6 (LEDs too): the
+// bits of the outputs are rotated by 3 before they are written (rot3()).
 typedef FastGPIO::Pin<5> PinOut1;
 typedef FastGPIO::Pin<6> PinOut2;
 typedef FastGPIO::Pin<7> PinOut3;
@@ -103,7 +89,6 @@ typedef FastGPIO::Pin<16> PinLed3;
 typedef FastGPIO::Pin<0> PinLed4;  // LED4/LED5 share D0/D1 with the serial port
 typedef FastGPIO::Pin<1> PinLed5;
 typedef FastGPIO::Pin<17> PinLed6;
-#endif
 typedef FastGPIO::Pin<4> PinClkLed;
 
 using namespace modulove;
@@ -176,7 +161,7 @@ enum : uint8_t { UI_PERF, UI_MENU, UI_EDIT, UI_CONFIRM };
 enum : uint8_t { F_XY, F_BD, F_SD, F_HH, F_CHAOS, F_COUNT };  // focus in the performance view
 enum : uint8_t { POP_NONE, POP_XY, POP_BD, POP_SD, POP_HH, POP_CHAOS, POP_FILLS, POP_TEMPO };
 enum : uint8_t { T_NONE, T_STEP1, T_SAVED, T_DICE, T_INIT, T_UNDONE };
-enum : uint8_t { M_TEMPO, M_CLOCK, M_SWING, M_TRIG, M_ENC, M_RESET, M_SAVE, M_INIT, M_EXIT, M_COUNT };
+enum : uint8_t { M_TEMPO, M_CLOCK, M_SWING, M_TRIG, M_RESET, M_SAVE, M_INIT, M_EXIT, M_COUNT };
 #define M_ACTIONS M_RESET  // items from here on are actions
 #define MENU_ROWS 6
 
@@ -190,7 +175,7 @@ struct GridsSettings {
   uint8_t res;      // RES_4 / RES_8 / RES_24
   uint8_t swing;    // 0 / 1
   uint8_t trig;     // TRIG_1 .. TRIG_GATE
-  uint8_t encRev;   // 1 = encoder turned around (on top of the build's direction)
+  uint8_t unused;   // was the encoder direction (beta b1); now in the module setup, ignored
 };
 
 const GridsSettings DEFAULTS PROGMEM = {
@@ -200,7 +185,7 @@ const uint8_t PPQN[RES_COUNT] PROGMEM = { 4, 8, 24 };
 const uint8_t PULSE_INC[RES_COUNT] PROGMEM = { 6, 3, 1 };  // ticks_granularity[] of grids.cc
 const uint8_t TRIG_TICKS[TRIG_GATE] PROGMEM = { 2, 10, 20, 40 };
 const char MENU_NAMES[M_COUNT][11] PROGMEM = {
-  "Tempo", "Clock in", "Swing", "Trigger", "Encoder", "Reset step", "Save now", "Init all", "Exit"
+  "Tempo", "Clock in", "Swing", "Trigger", "Reset step", "Save now", "Init all", "Exit"
 };
 const char RES_NAMES[RES_COUNT][8] PROGMEM = { "4 ppqn", "8 ppqn", "24 ppqn" };
 const char TRIG_NAMES[TRIG_COUNT][6] PROGMEM = { "1 ms", "5 ms", "10 ms", "20 ms", "gate" };
@@ -263,7 +248,11 @@ static inline uint16_t since(uint16_t t) {
 
 // Six outputs and six LEDs, bit 0 = OUT1. FastGPIO writes are single sbi/cbi instructions: fast,
 // and safe next to the main loop.
+static inline uint8_t rot3(uint8_t g) {  // upside-down panel: OUT1-3 <-> OUT4-6
+  return (ms & MS_PANEL) ? ((g << 3) | ((g & 0x3F) >> 3)) & 0x3F : g;
+}
 static inline void writeOutputs(uint8_t g) {
+  g = rot3(g);
   PinOut1::setOutputValue(g & 0x01);
   PinOut2::setOutputValue(g & 0x02);
   PinOut3::setOutputValue(g & 0x04);
@@ -272,6 +261,7 @@ static inline void writeOutputs(uint8_t g) {
   PinOut6::setOutputValue(g & 0x20);
 }
 static inline void writeLeds(uint8_t g) {
+  g = rot3(g);
   PinLed1::setOutputValue(g & 0x01);
   PinLed2::setOutputValue(g & 0x02);
   PinLed3::setOutputValue(g & 0x04);
@@ -369,11 +359,12 @@ void onInputChange() {
   uint8_t rose = pins & ~pinsPrev;
   uint8_t fell = pinsPrev & ~pins;
   pinsPrev = pins;
-  if ((rose | fell) & CLK_BIT) PinClkLed::setOutputValue(pins & CLK_BIT);  // CLK LED mirrors CLK in
-  if (rose & RST_BIT) onReset(true);  // reset first: a clock edge in the same interrupt plays step 1
-  if (rose & CLK_BIT) {
+  uint8_t clk = clkBit;
+  if ((rose | fell) & clk) PinClkLed::setOutputValue(pins & clk);  // CLK LED mirrors CLK in
+  if (rose & (clk ^ 0x28)) onReset(true);  // RST is the other bit; reset first: a clock edge in the same interrupt plays step 1
+  if (rose & clk) {
     onClock();
-  } else if ((fell & CLK_BIT) && gateMode && extClock) {
+  } else if ((fell & clk) && gateMode && extClock) {
     endGates();
   }
 }
@@ -417,6 +408,8 @@ ISR(TIMER2_COMPA_vect) {
   if (!(m | l)) TIMSK2 = 0;
 }
 
+static void nop() {}
+
 // Start Timer1 (internal clock), Timer2 (trigger ends) and the CLK/RST handler.
 static void startClock() {
   ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
@@ -436,6 +429,8 @@ static void startClock() {
     TCNT2 = 0;
     pinsPrev = PINB;
     hw.AttachClockHandler(onInputChange);  // libmodulove calls it on every CLK/RST pin change
+    PCICR |= _BV(PCIE0);                   // pin change interrupt for CLK (D13 = PCINT5) and RST (D11 = PCINT3)
+    PCMSK0 |= _BV(PCINT5) | _BV(PCINT3);
     clockRunning = true;
   }
 }
@@ -509,14 +504,12 @@ static void resetPattern() {
 }
 
 // ---------- settings: EEPROM ----------
-static void loadDefaults(bool keepEncoder) {
-  uint8_t enc = settings.encRev;
+static void loadDefaults() {
   memcpy_P(&settings, &DEFAULTS, sizeof settings);
-  if (keepEncoder) settings.encRev = enc;
 }
 
 void loadSettings() {
-  loadDefaults(false);
+  loadDefaults();
   GridsSettings st;
   EEPROM.get(0, st);
   if (memcmp_P(st.magic, DEFAULTS.magic, 4) != 0) return;
@@ -525,7 +518,6 @@ void loadSettings() {
   if (st.res >= RES_COUNT) settings.res = RES_4;
   settings.swing = st.swing & 1;
   if (st.trig >= TRIG_COUNT) settings.trig = TRIG_10;
-  settings.encRev = st.encRev & 1;
 }
 
 void saveSettings() {
@@ -561,10 +553,7 @@ static bool saveGap() {
 
 static int16_t detents(EncoderButton &eb) {
   int16_t inc = eb.increment();
-#ifndef ENCODER_REVERSED
-  inc = -inc;  // hw.eb is EncoderButton(2, 3); the other A-RYTH-MATIK firmware use (3, 2) as normal
-#endif
-  return settings.encRev ? -inc : inc;
+  return (ms & MS_ENC) ? inc : -inc;  // hw.eb is EncoderButton(2, 3); the other A-RYTH-MATIK firmware use (3, 2) as normal
 }
 
 // Acceleration from the turning speed (detents per second): x2, x4, x8.
@@ -647,7 +636,7 @@ static void dice() {
 static void initAll() {
   keepUndo(T_INIT);
   bool resChanged = (settings.res != pgm_read_byte(&DEFAULTS.res));
-  loadDefaults(true);  // the encoder direction stays
+  loadDefaults();
   if (resChanged) resetPattern();
   applyAll();
   settingsChanged();
@@ -663,7 +652,6 @@ static void itemText(uint8_t i, char *b) {
     case M_CLOCK: strcpy_P(b, RES_NAMES[settings.res]); break;
     case M_SWING: strcpy_P(b, settings.swing ? PSTR("on") : PSTR("off")); break;
     case M_TRIG: strcpy_P(b, TRIG_NAMES[settings.trig]); break;
-    case M_ENC: strcpy_P(b, settings.encRev ? PSTR("reverse") : PSTR("normal")); break;
     default: b[0] = 0;
   }
 }
@@ -689,9 +677,6 @@ static void changeItem(uint8_t i, int16_t d) {
     }
     case M_SWING: settings.swing = stepChoice(settings.swing, d, 2); break;
     case M_TRIG: settings.trig = stepChoice(settings.trig, d, TRIG_COUNT); break;
-    case M_ENC:  // by the build's direction, so it does not flip back while turning
-      settings.encRev = ((settings.encRev ? -d : d) > 0);
-      break;
     default: return;
   }
   applyAll();
@@ -843,6 +828,24 @@ static void __attribute__((noinline)) dot(int16_t x, int16_t y) {
   hw.display.drawPixel(x, y, WHITE);
 }
 
+// Text colour and size (setTextColor() and setTextSize() are inline: one copy each).
+static void __attribute__((noinline)) ink(uint16_t c) {
+  hw.display.setTextColor(c);
+}
+static void __attribute__((noinline)) size(uint8_t n) {
+  hw.display.setTextSize(n);
+}
+
+// Text at a place (one copy of setCursor + print: every call site stays short).
+static void __attribute__((noinline)) txt(int16_t x, int16_t y, const __FlashStringHelper *s) {
+  hw.display.setCursor(x, y);
+  hw.display.print(s);
+}
+static void __attribute__((noinline)) txt(int16_t x, int16_t y, const char *s) {
+  hw.display.setCursor(x, y);
+  hw.display.print(s);
+}
+
 // A ring around (cx, cy) (midpoint circle); gaps = 0 solid, 1 / 3 = every 2nd / 4th dot. It may
 // reach out of the map: drawScreen() clears the rest of the screen after the map.
 static void ring(int8_t cx, int8_t cy, int8_t r, uint8_t gaps) {
@@ -923,16 +926,14 @@ static void drawBar(int16_t x, int16_t y, uint8_t w, uint8_t v, bool dither) {
 static void printRight(int16_t xr, int16_t y, uint16_t v) {
   char b[6];
   utoa(v, b, 10);
-  hw.display.setCursor(xr - 6 * strlen(b), y);
-  hw.display.print(b);
+  txt(xr - 6 * strlen(b), y, b);
 }
 
 // Clock line, the three fills with their lamps, CHAOS.
 static void drawPanel() {
   Adafruit_SSD1306 &d = hw.display;
   bool ext = extClock;
-  d.setCursor(RX, 0);
-  d.print(ext ? F("EXT") : F("INT"));
+  txt(RX, 0, ext ? F("EXT") : F("INT"));
   uint16_t bpm = settings.bpm;
   if (ext) {
     uint32_t p;
@@ -949,11 +950,10 @@ static void drawPanel() {
     bool foc = (ui == UI_PERF && focus == F_BD + r);
     if (foc) {
       d.fillRect(RX - 1, y - 1, 13, 9, WHITE);
-      d.setTextColor(BLACK);
+      ink(BLACK);
     }
-    d.setCursor(RX, y);
-    d.print((r == 3 && settings.swing) ? F("SW") : (const __FlashStringHelper *)LABELS[r]);
-    d.setTextColor(WHITE);
+    txt(RX, y, (r == 3 && settings.swing) ? F("SW") : (const __FlashStringHelper *)LABELS[r]);
+    ink(WHITE);
     drawBar(68, y, 50, r < 3 ? settings.fill[r] : settings.chaos, r == 3 && !settings.swing);
     if (r < 3 && (hitOn & (1 << r))) {  // lamp: bigger for an accent, shrinks
       uint16_t age = since(hitMs[r]);
@@ -998,13 +998,11 @@ static void drawBox(int16_t x, int16_t y, int16_t w, int16_t h) {
 static void drawValueBox(int16_t x, int16_t w, const char *title, const char *value, int16_t bar) {
   Adafruit_SSD1306 &d = hw.display;
   drawBox(x, 9, w, 42);
-  d.setCursor(x + 4, 13);
-  d.print(title);
+  txt(x + 4, 13, title);
   bool big = strlen(value) * 12 <= (uint16_t)(w - 6);
-  d.setTextSize(big ? 2 : 1);
-  d.setCursor(x + 4, big ? 25 : 29);
-  d.print(value);
-  d.setTextSize(1);
+  size(big ? 2 : 1);
+  txt(x + 4, big ? 25 : 29, value);
+  size(1);
   if (bar >= 0) drawBar(x + 4, 42, w - 8, bar, false);
 }
 
@@ -1071,21 +1069,18 @@ static void drawToast() {
   const __FlashStringHelper *s = toastText(toastKind);
   int16_t w = 6 * strlen_P((const char *)s) + 6;
   d.fillRect(64 - w / 2, 52, w, 12, WHITE);
-  d.setTextColor(BLACK);
-  d.setCursor(64 - w / 2 + 3, 54);
-  d.print(s);
-  d.setTextColor(WHITE);
+  ink(BLACK);
+  txt(64 - w / 2 + 3, 54, s);
+  ink(WHITE);
 }
 
 static void drawMenu() {
   Adafruit_SSD1306 &d = hw.display;
   d.fillRect(0, 0, 128, 9, WHITE);
-  d.setTextColor(BLACK);
-  d.setCursor(2, 1);
-  d.print(F("CARTOGRAPH"));
-  d.setCursor(86, 1);
-  d.print(F("beta b1"));
-  d.setTextColor(WHITE);
+  ink(BLACK);
+  txt(2, 1, F("CARTOGRAPH"));
+  txt(86, 1, F("beta b2"));
+  ink(WHITE);
   for (uint8_t r = 0; r < MENU_ROWS; r++) {
     uint8_t i = menuTop + r;
     if (i >= M_COUNT) break;
@@ -1093,16 +1088,14 @@ static void drawMenu() {
     bool sel = (i == menuItem);
     if (sel) {
       d.fillRect(0, y - 1, 123, 9, WHITE);
-      d.setTextColor(BLACK);
+      ink(BLACK);
     }
     char b[11];
     strcpy_P(b, MENU_NAMES[i]);
-    d.setCursor(3, y);
-    d.print(b);
+    txt(3, y, b);
     itemText(i, b);
-    d.setCursor(120 - 6 * strlen(b), y);
-    d.print(b);
-    d.setTextColor(WHITE);
+    txt(120 - 6 * strlen(b), y, b);
+    ink(WHITE);
   }
   // scroll bar
   d.drawFastVLine(126, 10, 54, WHITE);
@@ -1125,8 +1118,7 @@ static void drawEditBox() {
   }
   drawValueBox(4, 120, t, b, bar);
   if (ui == UI_CONFIRM) {
-    hw.display.setCursor(8, 42);
-    hw.display.print(F("turn, then click"));
+    txt(8, 42, F("turn, then click"));
   }
 }
 
@@ -1135,43 +1127,36 @@ static void drawHoldBox() {
   Adafruit_SSD1306 &d = hw.display;
   bool perf = (ui == UI_PERF);
   drawBox(4, 12, 120, perf ? 40 : 28);
-  d.setCursor(9, 16);
-  d.print(F("turn: "));  // (= press + turn: the button is held)
+  txt(9, 16, F("turn: "));  // (= press + turn: the button is held)
   if (perf) d.print(focus == F_XY ? F("Y") : focus == F_CHAOS ? F("tempo") : F("all fills"));
   else d.print(F("quick set"));
-  d.setCursor(9, 27);
-  d.print(perf ? F("menu") : F("back"));
+  txt(9, 27, perf ? F("menu") : F("back"));
   uint16_t t = since(pressMs) - HOLD_HINT_MS;
   if (t > LONG_PRESS_MS - HOLD_HINT_MS) t = LONG_PRESS_MS - HOLD_HINT_MS;
   uint8_t w = t * 78 / (LONG_PRESS_MS - HOLD_HINT_MS);
   d.drawRect(40, 27, 80, 7, WHITE);
   d.fillRect(41, 28, w, 5, WHITE);
   if (perf) {
-    d.setCursor(9, 39);
-    d.print(F("2x step 1  3x dice"));
+    txt(9, 39, F("2x step 1  3x dice"));
   }
 }
 
 static void drawIntro() {
   Adafruit_SSD1306 &d = hw.display;
-  d.setTextSize(2);
-  d.setCursor(4, 8);
-  d.print(F("Cartograph"));
-  d.setTextSize(1);
-  d.setCursor(43, 27);
-  d.print(F("beta b1"));
-  d.setCursor(13, 42);
-  d.print(F("based on MI Grids"));
-  d.setCursor(16, 52);
-  d.print(F("by Emilie Gillet"));
+  size(2);
+  txt(4, 8, F("Cartograph"));
+  size(1);
+  txt(43, 27, F("beta b2"));
+  txt(13, 42, F("based on MI Grids"));
+  txt(16, 52, F("by Emilie Gillet"));
 }
 
 // Draw the current state and send it. False = not shown (display bus guard: try again).
 static bool drawScreen() {
   Adafruit_SSD1306 &d = hw.display;
   d.clearDisplay();
-  d.setTextSize(1);
-  d.setTextColor(WHITE);
+  size(1);
+  ink(WHITE);
   d.setTextWrap(false);
   if (introOn) {
     drawIntro();
@@ -1224,19 +1209,26 @@ static void updateTimers() {
   if (held && !heldTurned && !longDone && since(pressMs) >= HOLD_HINT_MS) redraw = true;  // the bar grows
 }
 
+// The calls of EncoderButton's update() (EncoderLite.h). No double / triple click handler: the
+// click handler gets the click count.
+struct EbHandlers : EbNone {
+  static const bool hasIdle = true;
+  static void encoder(EncoderButton &eb) { onTurn(eb); }
+  static void encoderPressed(EncoderButton &eb) { onPressedTurn(eb); }
+  static void click(EncoderButton &eb) { onClick(eb); }
+  static void pressed(EncoderButton &eb) { onPressed(eb); }
+  static void released(EncoderButton &eb) { onReleased(eb); }
+  static void encoderReleased(EncoderButton &eb) { onReleased(eb); }
+  static void idle(EncoderButton &eb) { onIdle(eb); }
+};
+
 void setup() {
-#ifdef ROTATE_PANEL
-  hw.config.RotatePanel = true;
-#endif
-#ifdef ENCODER_REVERSED
-  hw.config.ReverseEncoder = true;
-#endif
+  ms = moduleSetup(hw.display);  // setup screen with the button held at power-on; before the display is touched
 
   loadSettings();
   applyAll();  // (Timer1 is not running yet: only its values are set)
 
   i2cGuardBegin();  // a stuck display bus can no longer freeze the module
-  hw.Init();
 
   // Outputs and LEDs as outputs. Cartograph sets them itself (FastGPIO): libmodulove's rotated pin
   // table has OUT4 on D1 instead of D5.
@@ -1254,18 +1246,23 @@ void setup() {
   PinLed6::setOutputLow();
   PinClkLed::setOutputLow();
 
+  // The rest of libmodulove's hw.Init() (its pin setup is not needed: the outputs are set above,
+  // CLK and RST are inputs after a reset): the display, and the do-nothing RST handler (the pin
+  // change interrupt is switched on in startClock()).
+  hw.AttachResetHandler(nop);
+  hw.display.begin(SSD1306_SWITCHCAPVCC, OLED_ADDRESS);
+  delay(1000);
+  hw.display.clearDisplay();
+  hw.display.setTextSize(1);
+  hw.display.setTextColor(WHITE);
+  hw.display.display();
+  hw.display.setRotation((ms & MS_PANEL) ? 2 : 0);
+
   // libmodulove's encoder (D2/D3, switch D12); the long press is timed here (no turning).
   hw.eb.setDebounceInterval(5);
   hw.eb.setMultiClickInterval(CLICK_MS_PERF);
   hw.eb.setLongClickDuration(LONG_PRESS_MS - 50);  // a release after the long press is no click
   hw.eb.setIdleTimeout(IDLE_MS);
-  hw.eb.setEncoderHandler(onTurn);
-  hw.eb.setEncoderPressedHandler(onPressedTurn);
-  hw.eb.setClickHandler(onClick);
-  hw.eb.setPressedHandler(onPressed);
-  hw.eb.setReleasedHandler(onReleased);
-  hw.eb.setEncoderReleasedHandler(onReleased);
-  hw.eb.setIdleHandler(onIdle);
 
   startClock();  // clock, reset and the outputs run from here on (also during the start screen)
   introMs = ms16();
@@ -1276,7 +1273,7 @@ void loop() {
   static uint8_t drawnSteps;
   static bool drawnExt;
 
-  hw.eb.update();
+  ebUpdate<EbHandlers>(hw.eb);
   if (held && !heldTurned && !longDone && since(pressMs) >= LONG_PRESS_MS) {
     longDone = true;
     uiLongPress();
