@@ -741,16 +741,19 @@ void setup() {
   u8x8.clear();
   oledCheckGuard();
 
-  // load saved pattern words (current)
-  ch1_step = EEPROM.read(1)*256 + EEPROM.read(2);
-  ch2_step = EEPROM.read(3)*256 + EEPROM.read(4);
-  ch3_step = EEPROM.read(5)*256 + EEPROM.read(6);
-  ch4_step = EEPROM.read(7)*256 + EEPROM.read(8);
-  ch5_step = EEPROM.read(9)*256 + EEPROM.read(10);
-  ch6_step = EEPROM.read(11)*256 + EEPROM.read(12);
+  // Saved pattern words and settings, read as one block. Everything below uses this RAM copy,
+  // so the module also starts with the defaults where settings can't be saved (reads 0xFF).
+  uint8_t ee[EE_IMAGE_SIZE];
+  EEPROM.get(0, ee);
+  ch1_step = word(ee[1], ee[2]);
+  ch2_step = word(ee[3], ee[4]);
+  ch3_step = word(ee[5], ee[6]);
+  ch4_step = word(ee[7], ee[8]);
+  ch5_step = word(ee[9], ee[10]);
+  ch6_step = word(ee[11], ee[12]);
 
   // first-run defaults
-  if (EEPROM.read(EE_SIG_ADDR) != EE_SIG_VAL) {
+  if (ee[EE_SIG_ADDR] != EE_SIG_VAL) {
     // initialize current pattern to first entry of bank1 base
     const uint16_t* p = &bnk1_ptn[0][0];
     ch1_step = pgm_read_word(&p[0]);
@@ -759,8 +762,6 @@ void setup() {
     ch4_step = pgm_read_word(&p[3]);
     ch5_step = pgm_read_word(&p[4]);
     ch6_step = pgm_read_word(&p[5]);
-    uint8_t ee[EE_IMAGE_SIZE];
-    EEPROM.get(0, ee);
     ee[EE_SIG_ADDR] = EE_SIG_VAL;
     setDefaultSettings(ee);
     storeSteps(ee);
@@ -768,19 +769,19 @@ void setup() {
   }
 
   // load config/state
-  oledFlip = EEPROM.read(EE_OLED_ROT) ? 1 : 0; applyOLEDflip(oledFlip);
-  encDir   = EEPROM.read(EE_ENC_DIR) ? -1 : +1;
-  clkSource= EEPROM.read(EE_CLK_SRC);
-  bpm      = constrain(EEPROM.read(EE_TEMPO),60,240);
-  genre    = constrain(EEPROM.read(EE_GENRE),0,4);
-  mode     = constrain(EEPROM.read(EE_MODE),0,1);
-  repeat   = constrain(EEPROM.read(EE_REPEAT),0,4);
-  fillin   = EEPROM.read(EE_FILLIN)?1:0;
-  sw       = constrain(EEPROM.read(EE_SW),0,4);
-  rstAction= constrain(EEPROM.read(EE_RST),0,3);   // runtime starts with default
-  fillPeriodIdx = constrain(EEPROM.read(EE_FPER),0,4);
-  outMode  = constrain(EEPROM.read(EE_OMODE),0,2);
-  menuTimeoutSec = constrain(EEPROM.read(EE_TIMEOUT),1,30);
+  oledFlip = ee[EE_OLED_ROT] ? 1 : 0; applyOLEDflip(oledFlip);
+  encDir   = ee[EE_ENC_DIR] ? -1 : +1;
+  clkSource= ee[EE_CLK_SRC];
+  bpm      = constrain(ee[EE_TEMPO],60,240);
+  genre    = constrain(ee[EE_GENRE],0,4);
+  mode     = constrain(ee[EE_MODE],0,1);
+  repeat   = constrain(ee[EE_REPEAT],0,4);
+  fillin   = ee[EE_FILLIN]?1:0;
+  sw       = constrain(ee[EE_SW],0,4);
+  rstAction= constrain(ee[EE_RST],0,3);   // runtime starts with default
+  fillPeriodIdx = constrain(ee[EE_FPER],0,4);
+  outMode  = constrain(ee[EE_OMODE],0,2);
+  menuTimeoutSec = constrain(ee[EE_TIMEOUT],1,30);
 
   // Timer2: trigger-length tick (CTC); its interrupt is on only while a trigger is high
   TCCR2A = _BV(WGM21);

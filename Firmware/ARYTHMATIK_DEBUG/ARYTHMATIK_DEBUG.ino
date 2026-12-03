@@ -27,7 +27,7 @@
 #define ENCODER_OPTIMIZE_INTERRUPTS
 #include <Encoder.h>
 
-#define FW_VERSION "2.0"
+#define FW_VERSION "2.1"
 
 #ifdef ENCODER_REVERSED
 #define ENCODER_PIN1 3
@@ -573,6 +573,8 @@ static void jsonStatus() {
   Serial.print(freeRam());
   jsonKey(F("ee_size"));
   Serial.print(EEPROM.length());
+  jsonKey(F("ee_saved"));
+  Serial.print(chipSettingsSaved() ? 1 : 0);
   jsonKey(F("ee_test"));
   Serial.print(eepromResult);
   jsonKey(F("sda"));
@@ -666,9 +668,13 @@ static void report() {
   Serial.print(freeRam());
   Serial.println(F(" bytes never used so far"));
   Serial.print(F("EEPROM    "));
-  Serial.print(EEPROM.length());
-  Serial.print(F(" bytes"));
-  Serial.println(eepromResult == 1 ? F(", test ok") : eepromResult == 2 ? F(", TEST FAILED") : F(", test: send e"));
+  if (!chipSettingsSaved()) {
+    Serial.println(F("settings NOT saved (unknown chip or bootloader layout)"));
+  } else {
+    Serial.print(EEPROM.length());
+    Serial.print(F(" bytes"));
+    Serial.println(eepromResult == 1 ? F(", test ok") : eepromResult == 2 ? F(", TEST FAILED") : F(", test: send e"));
+  }
   Serial.print(F("I2C idle  SDA "));
   printVolt(Serial, sdaMv);
   Serial.print(F("  SCL "));
@@ -768,9 +774,13 @@ static void drawPage() {
       display.print(F("reset "));
       display.print(resetCause());
       line(4);
-      display.print(F("EEPROM "));
-      display.print(EEPROM.length());
-      display.print(eepromResult == 1 ? F(" ok") : eepromResult == 2 ? F(" FAIL") : F(" (click)"));  // 21 chars max
+      if (!chipSettingsSaved()) {
+        display.print(F("settings NOT saved"));
+      } else {
+        display.print(F("EEPROM "));
+        display.print(EEPROM.length());
+        display.print(eepromResult == 1 ? F(" ok") : eepromResult == 2 ? F(" FAIL") : F(" (click)"));  // 21 chars max
+      }
       break;
     case PAGE_I2C:
       line(0);
