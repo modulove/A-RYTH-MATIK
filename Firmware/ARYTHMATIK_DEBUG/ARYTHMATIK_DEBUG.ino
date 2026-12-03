@@ -10,6 +10,7 @@
 //   3 INPUTS  CLK/RST level, BPM, pulse width, counts, encoder, button
 //             (click: clear counts, hold 1 s: next page - turning is the encoder test here)
 //   4 OUTPUTS chase / all 1 Hz / follow CLK / LED4+5 / off            (click: next mode)
+//             (LED4+5 = the two LEDs on D0/D1: LED1+2 on an upside-down panel)
 //   5 LOOP    patch any output into CLK or RST: finds the output, checks delay and width
 // No OLED found: the CLK LED blinks 3x every 2 s and the display is retried every 4 s.
 //
@@ -19,28 +20,34 @@
 //   e      EEPROM test               c      clear counters
 //   0..4   select page               m0..m4 output mode (m3 = LED4+5: serial pauses 10 s)
 // Lines starting with '{' are JSON, all other lines are text for people.
+// Module setup (ModuleSetup.h): hold the button at power-on to change it. The tests use the
+// panel's numbering: with an upside-down panel OUT1-3 and OUT4-6 (with their LEDs) are swapped
+// and CLK and RST too. The setup is shown on the SYSTEM page, in the report and in the JSON.
 // See README.md in this folder.
 #include "LGT8F_Compat.h"  // Nano + LGT8F328P from one .hex (chip setup, EEPROM) - first include
+#if defined(PANEL_USD) && !defined(ROTATE_PANEL)
+#define ROTATE_PANEL  // old name of the option: start value of the module setup
+#endif
+#include "ModuleSetup.h"  // encoder direction and panel orientation, saved for the whole module
 #include <Wire.h>
 #include <Adafruit_GFX.h>
 #include <Adafruit_SSD1306.h>
 #define ENCODER_OPTIMIZE_INTERRUPTS
 #include <Encoder.h>
 
-#define FW_VERSION "2.1"
+#define FW_VERSION "2.2"
 
-#ifdef ENCODER_REVERSED
-#define ENCODER_PIN1 3
-#define ENCODER_PIN2 2
-#else
-#define ENCODER_PIN1 2
+#define ENCODER_PIN1 2  // one pin order; the direction comes from the module setup (encRead())
 #define ENCODER_PIN2 3
-#endif
 #define ENCODER_SW_PIN 12
-#define CLK_BIT (1 << 5)  // D13 = PB5
-#define RST_BIT (1 << 3)  // D11 = PB3
+#define CLK_BIT clkBit  // D13 = PB5, D11 = PB3 when the panel is upside down (set in setup())
+#define RST_BIT rstBit
 #define OLED_ADDRESS 0x3C
 #define LED_CLK 4
+
+uint8_t ms;                     // module setup: MS_ENC, MS_PANEL (ModuleSetup.h)
+uint8_t clkBit = 1 << 5;        // the panel's CLK input on PORTB: D13 = PB5
+uint8_t rstBit = 1 << 3;        // the panel's RST input: D11 = PB3
 
 static const uint8_t OUT_PIN[6] = { 5, 6, 7, 8, 9, 10 };
 static const uint8_t LED_PIN[6] = { 14, 15, 16, 0, 1, 17 };  // LED4/LED5 share D0/D1 with serial
@@ -59,6 +66,7 @@ struct LoopStat {
 
 Adafruit_SSD1306 display(128, 64, &Wire, -1);
 Encoder enc(ENCODER_PIN1, ENCODER_PIN2);
+static long encRead() { return (ms & MS_ENC) ? -enc.read() : enc.read(); }  // turning clockwise counts up
 
 // ---------- reset cause (optiboot passes it in r2; the old Nano bootloader leaves MCUSR) ----------
 uint8_t bootR2 __attribute__((section(".noinit")));
@@ -211,9 +219,7 @@ static void oledStart() {
   oledOk = Wire.endTransmission() == 0;
   if (oledOk) {
     display.begin(SSD1306_SWITCHCAPVCC, OLED_ADDRESS, true, false);
-#if defined(ROTATE_PANEL) || defined(PANEL_USD)
-    display.setRotation(2);
-#endif
+    if (ms & MS_PANEL) display.setRotation(2);
     display.clearDisplay();
     display.setTextColor(WHITE);
     display.setTextSize(1);
@@ -239,13 +245,18 @@ volatile uint8_t loopOut;     // output pulsing right now
 volatile uint32_t loopT0;
 volatile LoopStat loopStat;
 
-static inline void setOutputs(uint8_t mask) {  // bit i = output i (pins 5..10)
+static inline uint8_t panelMask(uint8_t mask) {  // upside down: panel OUT1-3 <-> OUT4-6 (and their LEDs)
+  return (ms & MS_PANEL) ? ((mask << 3) | (mask >> 3)) & 0x3F : mask;
+}
+static inline void setOutputs(uint8_t mask) {  // bit i = output i of the panel
+  mask = panelMask(mask);  // now bit i = pin 5 + i
   PORTD = (PORTD & 0x1F) | ((mask & 0x07) << 5);
   PORTB = (PORTB & 0xF8) | ((mask >> 3) & 0x07);
 }
 
 volatile bool ledsOnSerialPins;  // drive LED4/LED5 too (serial is off while true)
-static void setLeds(uint8_t mask) {
+static void setLeds(uint8_t mask) {  // bit i = LED i of the panel
+  mask = panelMask(mask);  // now bit i = LED_PIN[i]
   for (uint8_t i = 0; i < 6; i++) {
     if ((i == 3 || i == 4) && !ledsOnSerialPins) continue;
     uint8_t pin = LED_PIN[i];
@@ -460,6 +471,8 @@ static const __FlashStringHelper *resetCause() {
   return F("unknown");
 }
 
+static bool setupSaved() { return (EEPROM.read(MS_ADDR) & 0xFC) == MS_TAG; }  // a module setup was saved
+
 uint8_t eepromResult;  // 0 = not run, 1 = ok, 2 = fail
 static void eepromTest() {
   const int a = 1010;  // spare address no firmware uses; the old value is put back
@@ -565,6 +578,14 @@ static void jsonStatus() {
   Serial.print('"');
   Serial.print(resetCause());
   Serial.print('"');
+  jsonKey(F("setup"));
+  Serial.print(F("{\"enc\":"));
+  Serial.print(ms & MS_ENC ? 1 : 0);
+  Serial.print(F(",\"panel\":"));
+  Serial.print(ms & MS_PANEL ? 1 : 0);
+  Serial.print(F(",\"saved\":"));
+  Serial.print(setupSaved() ? 1 : 0);
+  Serial.print('}');
   jsonKey(F("vcc"));
   Serial.print(vccMv);
   jsonKey(F("vref"));
@@ -603,7 +624,7 @@ static void jsonStatus() {
   jsonInput(F("clk"), inClk, CLK_BIT);
   jsonInput(F("rst"), inRst, RST_BIT);
   jsonKey(F("enc"));
-  Serial.print(enc.read() / 4);
+  Serial.print(encRead() / 4);
   jsonKey(F("button"));
   Serial.print(digitalRead(ENCODER_SW_PIN) ? 0 : 1);
   jsonKey(F("page"));
@@ -661,6 +682,11 @@ static void report() {
   Serial.println();
   Serial.print(F("reset     "));
   Serial.println(resetCause());
+  Serial.print(F("setup     encoder "));
+  Serial.print(ms & MS_ENC ? F("REVERSED") : F("normal"));
+  Serial.print(F("  panel "));
+  Serial.print(ms & MS_PANEL ? F("UPSIDE DOWN") : F("normal"));
+  Serial.println(setupSaved() ? F("  (saved)") : F("  (not saved: build default)"));
   Serial.print(F("VCC       "));
   printVolt(Serial, vccMv);
   Serial.println(IS_LGT ? F("  (LGT internal reference, ~1 %)") : F("  (ATmega bandgap, +-10 %)"));
@@ -721,7 +747,7 @@ static void report() {
   Serial.print(F(" n="));
   Serial.print(inRst.count);
   Serial.print(F("  encoder "));
-  Serial.print(enc.read() / 4);
+  Serial.print(encRead() / 4);
   Serial.print(F("  button "));
   Serial.println(digitalRead(ENCODER_SW_PIN) ? F("up") : F("down"));
   Serial.println(F("commands  r report  j json  b bus check  t bus speed test  e EEPROM test"));
@@ -734,6 +760,9 @@ enum { PAGE_SYSTEM, PAGE_I2C, PAGE_INPUTS, PAGE_OUTPUTS, PAGE_LOOP, PAGES };
 uint8_t page = PAGE_SYSTEM;
 static const char pageNames[] PROGMEM = "SYSTEM \0I2C    \0INPUTS \0OUTPUTS\0LOOP   ";
 static const char modeNames[] PROGMEM = "chase   \0all 1 Hz\0follow  \0LED4+5  \0off     ";
+
+// The two LEDs on D0/D1 (shared with serial): LED4+5 of the board, LED1+2 on an upside-down panel.
+static const __FlashStringHelper *ledPairName() { return (ms & MS_PANEL) ? F("LED1+2") : F("LED4+5"); }
 
 static void header() {
   display.fillRect(0, 0, 128, 9, WHITE);
@@ -781,6 +810,10 @@ static void drawPage() {
         display.print(EEPROM.length());
         display.print(eepromResult == 1 ? F(" ok") : eepromResult == 2 ? F(" FAIL") : F(" (click)"));  // 21 chars max
       }
+      line(5);  // module setup; * = none saved, build default
+      display.print(ms & MS_ENC ? F("enc:REV pnl:") : F("enc:NORM pnl:"));
+      display.print(ms & MS_PANEL ? F("UPSIDE") : F("NORM"));
+      if (!setupSaved()) display.print(F(" *"));
       break;
     case PAGE_I2C:
       line(0);
@@ -837,7 +870,7 @@ static void drawPage() {
       display.print(F("ms"));
       line(3);
       display.print(F("encoder "));
-      display.print(enc.read() / 4);
+      display.print(encRead() / 4);
       display.print(F("  btn "));
       display.print(digitalRead(ENCODER_SW_PIN) ? F("up") : F("DOWN"));
       line(4);
@@ -847,13 +880,14 @@ static void drawPage() {
     case PAGE_OUTPUTS:
       line(0);
       display.print(F("mode: "));
-      display.print((const __FlashStringHelper *)(modeNames + outMode * 9));
+      display.print(outMode == OUT_LED45 ? ledPairName() : (const __FlashStringHelper *)(modeNames + outMode * 9));
       line(1);
       display.print(F("click = next mode"));
       line(2);
       display.print(F("follow: outs = CLK in"));
       line(3);
-      display.print(F("LED4+5 pauses serial"));
+      display.print(ledPairName());
+      display.print(F(" pauses serial"));
       break;
     case PAGE_LOOP: {
       volatile LoopStat &s = loopStat;
@@ -1004,6 +1038,11 @@ static void command(char c) {
 
 // ---------- setup / loop ----------
 void setup() {
+  ms = moduleSetup(display);  // setup screen with the button held at power-on; first, before the display starts
+  if (ms & MS_PANEL) {        // upside down: CLK and RST swap
+    clkBit = 1 << 3;
+    rstBit = 1 << 5;
+  }
   for (uint8_t i = 0; i < 6; i++) {
     pinMode(OUT_PIN[i], OUTPUT);
     if (LED_PIN[i] > 1) pinMode(LED_PIN[i], OUTPUT);
@@ -1045,7 +1084,7 @@ void loop() {
   uint32_t now = millis();
 
   // encoder: one detent = one page (on INPUTS the encoder count is shown instead)
-  int pos = enc.read() / 4;
+  int pos = encRead() / 4;
   if (page != PAGE_INPUTS && pos != lastPos) {
     enterPage(page + PAGES + (pos > lastPos ? 1 : -1));
     lastPos = pos;

@@ -1,4 +1,5 @@
 #include "LGT8F_Compat.h"  // Nano + LGT8F328P from one .hex (chip setup, EEPROM) - must be the first include
+#include "ModuleSetup.h"  // encoder direction and panel orientation, saved for the whole module
 #include "src/libmodulove/arythmatik.h"
 #include <avr/pgmspace.h>
 #include <util/atomic.h>
@@ -44,7 +45,7 @@
  * Settings and the seed are saved 3 s after the last change.
  */
 
-// Configuration flags
+// Start values for a module without a saved setup (ModuleSetup.h); a saved setup wins.
 //#define ENCODER_REVERSED
 //#define ROTATE_PANEL
 
@@ -53,27 +54,8 @@
 #define ENCODER_REVERSED
 #endif
 
-#ifdef ROTATE_PANEL
-// When panel is rotated
-#define CLK_BIT _BV(3)  // CLK in D11 = PB3
-#define RST_BIT _BV(5)  // RST in D13 = PB5
-typedef FastGPIO::Pin<8> PinOut1;
-typedef FastGPIO::Pin<9> PinOut2;
-typedef FastGPIO::Pin<10> PinOut3;
-typedef FastGPIO::Pin<5> PinOut4;
-typedef FastGPIO::Pin<6> PinOut5;
-typedef FastGPIO::Pin<7> PinOut6;
-typedef FastGPIO::Pin<0> PinLed1;
-typedef FastGPIO::Pin<1> PinLed2;
-typedef FastGPIO::Pin<17> PinLed3;
-typedef FastGPIO::Pin<14> PinLed4;
-typedef FastGPIO::Pin<15> PinLed5;
-typedef FastGPIO::Pin<16> PinLed6;
-#define PANEL_ROTATED true
-#else
-// When panel is not rotated
-#define CLK_BIT _BV(5)  // CLK in D13 = PB5
-#define RST_BIT _BV(3)  // RST in D11 = PB3
+// Outputs and LEDs on the normal panel. The upside-down panel (module setup) swaps OUT1-3 with
+// OUT4-6 together with their LEDs: writeOutputs() rotates the gate mask by 3 bits.
 typedef FastGPIO::Pin<5> PinOut1;
 typedef FastGPIO::Pin<6> PinOut2;
 typedef FastGPIO::Pin<7> PinOut3;
@@ -86,8 +68,6 @@ typedef FastGPIO::Pin<16> PinLed3;
 typedef FastGPIO::Pin<0> PinLed4;  // LED4/LED5 share D0/D1 with the serial port
 typedef FastGPIO::Pin<1> PinLed5;
 typedef FastGPIO::Pin<17> PinLed6;
-#define PANEL_ROTATED false
-#endif
 typedef FastGPIO::Pin<4> PinClkLed;
 
 using namespace modulove;
@@ -190,6 +170,8 @@ FungiSettings settings = { { 'F', 'U', 'N', '1' }, DEFAULT_BPM, 0, { 7, 3, 6 }, 
 bool settingsDirty = false;
 uint32_t settingsChangedAt;
 
+uint8_t ms;  // module setup: MS_ENC, MS_PANEL (ModuleSetup.h)
+
 // Shared between the interrupts and the main loop.
 volatile uint8_t qTrig[QUEUE_DEPTH];  // trigger bits of the generations computed ahead
 volatile uint8_t qHead;               // the next one to play
@@ -234,6 +216,7 @@ uint32_t lastTurnMs;
 // Six outputs and their LEDs, bit 0 = OUT1. FastGPIO writes are single sbi/cbi instructions:
 // fast, and safe next to the main loop.
 static inline void writeOutputs(uint8_t g) {
+  if (ms & MS_PANEL) g = ((g << 3) | (g >> 3)) & 0x3F;  // upside-down panel: OUT1-3 <-> OUT4-6
   PinOut1::setOutputValue(g & 0x01);
   PinLed1::setOutputValue(g & 0x01);
   PinOut2::setOutputValue(g & 0x02);
@@ -316,9 +299,11 @@ void onInputChange() {
   uint8_t rose = pins & ~pinsPrev;
   uint8_t changed = pins ^ pinsPrev;
   pinsPrev = pins;
-  if (changed & CLK_BIT) PinClkLed::setOutputValue(pins & CLK_BIT);  // CLK LED mirrors CLK in
-  if (rose & RST_BIT) onReset();  // reset first: a clock edge in the same interrupt is its downbeat
-  if (rose & CLK_BIT) onClock();
+  uint8_t clkBit = (ms & MS_PANEL) ? _BV(3) : _BV(5);  // upside down: CLK in D11 = PB3, RST in D13 = PB5
+  uint8_t rstBit = clkBit ^ (_BV(3) | _BV(5));
+  if (changed & clkBit) PinClkLed::setOutputValue(pins & clkBit);  // CLK LED mirrors CLK in
+  if (rose & rstBit) onReset();  // reset first: a clock edge in the same interrupt is its downbeat
+  if (rose & clkBit) onClock();
 }
 
 // Internal clock: one compare match per step. Timer1 always runs; it only plays steps while
@@ -653,9 +638,7 @@ void showOverlay(uint8_t item) {
 // Turn: change the selected parameter (TEMPO without a clock, DIVIDER with a clock).
 void onTurn(EncoderButton &eb) {
   int16_t inc = eb.increment();
-#ifndef ENCODER_REVERSED
-  inc = -inc;  // hw.eb is EncoderButton(2, 3); the other A-RYTH-MATIK firmware use (3, 2) as normal
-#endif
+  if (!(ms & MS_ENC)) inc = -inc;  // hw.eb is EncoderButton(2, 3); the other A-RYTH-MATIK firmware use (3, 2) as normal
   if (inc == 0) return;
   uint32_t now = millis();
   if (menuItem == ITEM_CLOCK) {
@@ -696,13 +679,13 @@ void onLongPress(EncoderButton &) {
 
 // One column of cells (bit 0 = row 48 of the display) into display pages 6 and 7.
 static inline void putCellColumn(uint8_t *buf, uint8_t px, uint16_t bits) {
-#ifdef ROTATE_PANEL
-  buf[128 + 127 - px] |= oledRleFlip(bits & 0xFF);  // 180 degrees: rows 48..55 -> page 1
-  buf[127 - px] |= oledRleFlip(bits >> 8);          // rows 56..63 -> page 0
-#else
-  buf[6 * 128 + px] |= bits & 0xFF;
-  buf[7 * 128 + px] |= bits >> 8;
-#endif
+  if (ms & MS_PANEL) {
+    buf[128 + 127 - px] |= oledRleFlip(bits & 0xFF);  // 180 degrees: rows 48..55 -> page 1
+    buf[127 - px] |= oledRleFlip(bits >> 8);          // rows 56..63 -> page 0
+  } else {
+    buf[6 * 128 + px] |= bits & 0xFF;
+    buf[7 * 128 + px] |= bits >> 8;
+  }
 }
 
 // The cells as 3x3 outlines at (3x, 2y + 50) (the bottom row is cut off at the display edge),
@@ -812,7 +795,7 @@ static bool drawScreen() {
     hw.display.print(F("for Omri Cohen"));
     return i2cGuardShow(hw.display);
   }
-  oledRleDraw(buf, PILZ_RLE, PILZ_OFS, shown.gen & 7, PILZ_W, PILZ_PAGES, PILZ_X, 0, false, PANEL_ROTATED);
+  oledRleDraw(buf, PILZ_RLE, PILZ_OFS, shown.gen & 7, PILZ_W, PILZ_PAGES, PILZ_X, 0, false, ms & MS_PANEL);
   hw.display.drawFastHLine(0, LINE_Y, SCREEN_WIDTH, WHITE);
   drawCells(buf, shown);
   if (overlayOn) drawInfo();
@@ -820,12 +803,9 @@ static bool drawScreen() {
 }
 
 void setup() {
-#ifdef ROTATE_PANEL
-  hw.config.RotatePanel = true;
-#endif
-#ifdef ENCODER_REVERSED
-  hw.config.ReverseEncoder = true;
-#endif
+  // Encoder direction and panel orientation (setup screen with the button held at power-on).
+  ms = moduleSetup(hw.display);
+  hw.config.RotatePanel = ms & MS_PANEL;  // libmodulove turns the display and swaps CLK/RST
 
   loadSettings();
   clockDivider = 1 << settings.divIdx;

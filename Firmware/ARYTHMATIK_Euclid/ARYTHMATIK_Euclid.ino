@@ -36,14 +36,16 @@
 
 #include <avr/pgmspace.h>
 #include <FastGPIO.h>
-#include <EncoderButton.h>
+#include "EncoderLite.h"  // EncoderButton with a smaller update() (no float library)
 #include <util/atomic.h>
 #include "LGT8F_Compat.h"  // instead of <EEPROM.h>: Nano + LGT8F328P from one .hex
+#include "ModuleSetup.h"  // encoder direction and panel orientation, saved for the whole module
 #include <Adafruit_GFX.h>
 #include <Adafruit_SSD1306.h>
 #include <Wire.h>
 
 // Configuration flags
+// ENCODER_REVERSED / ROTATE_PANEL: start values for a module without a saved module setup (ModuleSetup.h)
 //#define ENCODER_REVERSED
 //#define ROTATE_PANEL
 //#define DISABLE_BOOT_LOGO
@@ -51,24 +53,6 @@
 #define NUM_MEMORY_SLOTS 20
 #define NUM_PRESETS 20
 
-#ifdef ROTATE_PANEL
-// When panel is rotated
-#define RESET FastGPIO::Pin<13>
-#define CLK FastGPIO::Pin<11>
-#define OUTPUT1 FastGPIO::Pin<8>
-#define OUTPUT2 FastGPIO::Pin<9>
-#define OUTPUT3 FastGPIO::Pin<10>
-#define OUTPUT4 FastGPIO::Pin<5>
-#define OUTPUT5 FastGPIO::Pin<6>
-#define OUTPUT6 FastGPIO::Pin<7>
-#define LED1 FastGPIO::Pin<0>
-#define LED2 FastGPIO::Pin<1>
-#define LED3 FastGPIO::Pin<17>
-#define LED4 FastGPIO::Pin<14>
-#define LED5 FastGPIO::Pin<15>
-#define LED6 FastGPIO::Pin<16>
-#else
-// When panel is not rotated
 #define RESET FastGPIO::Pin<11>
 #define CLK FastGPIO::Pin<13>
 #define OUTPUT1 FastGPIO::Pin<5>
@@ -83,7 +67,6 @@
 #define LED4 FastGPIO::Pin<0>
 #define LED5 FastGPIO::Pin<1>
 #define LED6 FastGPIO::Pin<17>
-#endif
 #define CLK_LED FastGPIO::Pin<4>
 
 // Additional Pins
@@ -159,7 +142,8 @@ bool internalClock = false;
 bool showOverlay = false;
 
 int tempo = 120;                 // beats per minute.
-int period = 60000 / tempo / 4;  // one minute in ms divided by tempo divided by 4 for 16th note period.
+#define PERIOD_OF(t) (15000 / (t))  // 16th note period in ms: one minute (60000) / tempo / 4; 16-bit math is smaller than 32-bit
+int period = 60000 / 120 / 4;  // at the start tempo
 // BPM derived from the external clock pulses
 int externalBPM = 0;
 
@@ -237,13 +221,10 @@ byte step_cnt = 0;
 
 // Display Setup
 Adafruit_SSD1306 display(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, -1);
+uint8_t ms;  // module setup: MS_ENC, MS_PANEL (ModuleSetup.h)
 
-// reverse encoder
-#ifdef ENCODER_REVERSED
+// One pin order; the direction comes from the module setup (ms & MS_ENC) in the handlers.
 EncoderButton encoder(ENCODER_PIN1, ENCODER_PIN2, ENCODER_SW_PIN);
-#else
-EncoderButton encoder(ENCODER_PIN2, ENCODER_PIN1, ENCODER_SW_PIN);
-#endif
 
 // Euclidean Sequencer Configuration with Rhythm Patterns
 // This configuration defines parameters for different rhythm presets typical of various music genres.
@@ -371,11 +352,12 @@ static void clockStep();
 // buffer and crash the module under fast clocks. BPM and timers are handled in the main loop.
 ISR(PCINT0_vect) {
   uint8_t pins = PINB;
-#ifdef ROTATE_PANEL
-  bool clk = pins & (1 << PINB3), rst = pins & (1 << PINB5);  // CLK = pin 11, RST = pin 13
-#else
   bool clk = pins & (1 << PINB5), rst = pins & (1 << PINB3);  // CLK = pin 13, RST = pin 11
-#endif
+  if (ms & MS_PANEL) {  // upside down: CLK = pin 11, RST = pin 13
+    bool t = clk;
+    clk = rst;
+    rst = t;
+  }
   if (rst && !prev_rst_state) {  // reset first: a clock arriving with it plays step 0
     for (uint8_t k = 0; k < MAX_CHANNELS; k++) playing_step[k] = 15;
     resetTriggerFlag = true;
@@ -396,24 +378,19 @@ void setupPinChangeInterrupts() {
   cli();
   
   // Read initial pin states
-#ifdef ROTATE_PANEL
-  prev_clk_state = (PINB & (1 << PINB3)) != 0;   // Pin 11
-  prev_rst_state = (PINB & (1 << PINB5)) != 0;   // Pin 13
-#else
   prev_clk_state = (PINB & (1 << PINB5)) != 0;   // Pin 13
   prev_rst_state = (PINB & (1 << PINB3)) != 0;   // Pin 11
-#endif
+  if (ms & MS_PANEL) {  // upside down: CLK = pin 11, RST = pin 13
+    bool t = prev_clk_state;
+    prev_clk_state = prev_rst_state;
+    prev_rst_state = t;
+  }
 
   // Enable Pin Change Interrupt Control Register for Port B
   PCICR |= (1 << PCIE0);  // Enable PCIE0 (Port B)
   
-#ifdef ROTATE_PANEL
-  // Enable PCINT3 (Pin 11 - CLK) & PCINT5 (Pin 13 - RST)
-  PCMSK0 |= (1 << PCINT3) | (1 << PCINT5);
-#else
-  // Enable PCINT5 (Pin 13 - CLK) & PCINT3 (Pin 11 - RST)
+  // PCINT5 (pin 13) & PCINT3 (pin 11): CLK and RST in either panel orientation
   PCMSK0 |= (1 << PCINT5) | (1 << PCINT3);
-#endif
 
   // Re-enable interrupts
   sei();
@@ -463,7 +440,7 @@ void onOverlayTimeout(EncoderButton &eb) {
 }
 
 void setup() {
-
+  ms = moduleSetup(display);  // setup screen with the button held at power-on; first, before the display starts
   setupEncoder();
   initIO();
   // Setup pin change interrupts AFTER initIO
@@ -506,8 +483,18 @@ void setup() {
   setupGateTimer();
 }
 
+// The calls of EncoderButton's update() (EncoderLite.h): idle, click, long click, turn, press + turn.
+struct EbHandlers : EbNone {
+  static const bool hasIdle = true;
+  static void idle(EncoderButton &eb) { onOverlayTimeout(eb); }
+  static void click(EncoderButton &eb) { onEncoderClicked(eb); }
+  static void longClick(EncoderButton &eb) { onEncoderLongClicked(eb); }
+  static void encoder(EncoderButton &eb) { onEncoderRotation(eb); }
+  static void encoderPressed(EncoderButton &eb) { onEncoderPressedRotation(eb); }
+};
+
 void loop() {
-  encoder.update();  // Process Encoder & button updates
+  ebUpdate<EbHandlers>(encoder);  // Process Encoder & button updates
 
   updateRythm();
 
@@ -541,7 +528,7 @@ void loop() {
       uint32_t bpm = (now - lastBeatMs < 1000 && ticks) ? (uint32_t)(F_CPU / 256) * 15 / ticks : 14;
       if (bpm > 360) bpm = 360;
       externalBPM = bpm;
-      period = 60000 / externalBPM / 4;
+      period = PERIOD_OF(externalBPM);
     }
     lastBeatMs = now;
     ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
@@ -590,12 +577,8 @@ void setupEncoder() {
   encoder.setMultiClickInterval(20);
   encoder.setRateLimit(100);
   encoder.setIdleTimeout(5000);
-  encoder.setIdleHandler(onOverlayTimeout);
   encoder.setLongClickDuration(375);
-  encoder.setClickHandler(onEncoderClicked);
-  encoder.setLongClickHandler(onEncoderLongClicked);  // Add long click handler
-  encoder.setEncoderHandler(onEncoderRotation);
-  encoder.setEncoderPressedHandler(onEncoderPressedRotation);  // Added handler again for pressed rotation
+  // The handlers are called by ebUpdate<EbHandlers>() in loop() (EncoderLite.h).
 }
 
 void initIO() {
@@ -625,10 +608,7 @@ void initDisplay() {
   display.setTextSize(1);
   display.setTextColor(WHITE);
 
-// Check if the panel should be rotated
-#ifdef ROTATE_PANEL
-  display.setRotation(2);  // Adjust rotation for upside down mounting
-#endif
+  if (ms & MS_PANEL) display.setRotation(2);  // upside down mounting
 
 #ifdef DEBUG
   // Display the firmware version and basic instructions when debugging
@@ -671,6 +651,7 @@ static void __attribute__((noinline)) clockStep() {
     if (STEP_ON(i, st) && !(mutes & (1 << i)) && isrRandom100() < stepProb[i]) on |= 1 << i;
   }
   CLK_LED::setOutput(1);
+  if (ms & MS_PANEL) on = (on << 3 | on >> 3) & 0x3F;  // upside down: panel OUT1-3 <-> OUT4-6 (with their LEDs)
   if (on & 0x01) { OUTPUT1::setOutput(1); LED1::setOutput(1); }
   if (on & 0x02) { OUTPUT2::setOutput(1); LED2::setOutput(1); }
   if (on & 0x04) { OUTPUT3::setOutput(1); LED3::setOutput(1); }
@@ -770,7 +751,7 @@ void onEncoderLongClicked(EncoderButton &eb) {
         loadDefaultConfig(&currentConfig, selected_preset);
         currentConfig.lastLoadedFromPreset = true;  // Indicates that the current config was loaded from a preset
         tempo = currentConfig.tempo;                // Use the preset's tempo
-        period = 60000 / tempo / 4;                 // Update period with loaded tempo
+        period = PERIOD_OF(tempo);                 // Update period with loaded tempo
         showOverlay = false;                        // Turn off the overlay
         break;
       case MENU_SAVE:
@@ -786,7 +767,7 @@ void onEncoderLongClicked(EncoderButton &eb) {
   } else if (selected_menu == MENU_TEMPO) {
     internalClock = !internalClock;  // Toggle the internal clock state
     showOverlay = true;              // Show overlay to indicate clock state change
-    if (internalClock) period = 60000 / tempo / 4;
+    if (internalClock) period = PERIOD_OF(tempo);
   } else if (selected_setting == SETTING_TOP_MENU && selected_menu <= MENU_CH_6) {
     // Mute the selected channel
     int channelIndex = selected_menu - MENU_CH_1;
@@ -795,8 +776,15 @@ void onEncoderLongClicked(EncoderButton &eb) {
 }
 
 
+// The encoder's increment in the direction of the module setup. encoder is built in the ENCODER_REVERSED
+// pin order, so a normal encoder is negated.
+static int turnIncrement() {
+  int i = encoder.increment();
+  return (ms & MS_ENC) ? i : -i;
+}
+
 void onEncoderRotation(EncoderButton &eb) {
-  int increment = encoder.increment();  // Get the incremental change (could be negative, positive, or zero)
+  int increment = turnIncrement();  // incremental change (could be negative, positive, or zero)
   if (increment == 0) return;
   disp_refresh = true;
 
@@ -829,7 +817,7 @@ void onEncoderRotation(EncoderButton &eb) {
         }
 
         // Calculate the period based on the tempo
-        period = 60000 / (tempo * 4);
+        period = PERIOD_OF(tempo);
         break;
 
       case MENU_SAVE:
@@ -846,7 +834,7 @@ void onEncoderRotation(EncoderButton &eb) {
 }
 
 void onEncoderPressedRotation(EncoderButton &eb) {
-  int increment = encoder.increment();  // Get the incremental change (could be negative, positive, or zero)
+  int increment = turnIncrement();  // incremental change (could be negative, positive, or zero)
   if (increment == 0) return;
   disp_refresh = true;
 
@@ -1026,7 +1014,7 @@ void loadFromEEPROM(int slot) {
     internalClock = currentConfig.internalClock;
     lastUsedSlot = slot;
     selected_preset = currentConfig.selectedPreset;
-    period = 60000 / tempo / 4;  // Update period with loaded tempo
+    period = PERIOD_OF(tempo);  // Update period with loaded tempo
     updateRythm();               // Refresh
   }  // an invalid slot (garbage EEPROM data) is ignored
 }
@@ -1037,7 +1025,7 @@ void loadFromPreset(int preset) {
   tempo = currentConfig.tempo;
   internalClock = currentConfig.internalClock;
   selected_preset = preset;
-  period = 60000 / tempo / 4;
+  period = PERIOD_OF(tempo);
 }
 
 void initializeDefaultRhythms() {

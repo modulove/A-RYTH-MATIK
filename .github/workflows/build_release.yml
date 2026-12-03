@@ -62,6 +62,8 @@ jobs:
           # The module setup (encoder direction, panel orientation) is one EEPROM byte that every
           # firmware reads the same way, so all copies must be the same.
           for f in */ModuleSetup.h; do cmp "$f" ARYTHMATIK_Buds/ModuleSetup.h || { echo "::error::$f differs from ARYTHMATIK_Buds/ModuleSetup.h"; exit 1; }; done
+          # EncoderLite.h (a smaller EncoderButton update()) is shared the same way.
+          for f in */EncoderLite.h; do cmp "$f" ARYTHMATIK_Ping/EncoderLite.h || { echo "::error::$f differs from ARYTHMATIK_Ping/EncoderLite.h"; exit 1; }; done
 
       - name: Check OledRle.h copies and generated frames
         working-directory: ./Firmware

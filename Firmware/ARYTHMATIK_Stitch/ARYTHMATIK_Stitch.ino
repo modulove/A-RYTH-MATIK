@@ -17,6 +17,8 @@
  * - Fill system (periodic 1/2/4/8/16, one-shot via RST=Fill)
  * - GEN/MUT one-shots + RST jack live override (Reset/Fill/Gen/Mut)
  * - Secret menu: ROT/ENC/CLK/RIN defaults + SAVE(Hold)/FACT(Hold)
+ *   ROT (panel upside down: display, jacks) and ENC (encoder direction) are the module setup
+ *   shared with the other firmwares (ModuleSetup.h, EEPROM byte 1000)
  * - Serial @115200 mini protocol:
  *     P?                           -> P=hhhh,hhhh,hhhh,hhhh,hhhh,hhhh
  *     P=hhhh,...                   -> load pattern + save
@@ -43,6 +45,10 @@
 
 #include <Arduino.h>
 #include "LGT8F_Compat.h"  // Nano + LGT8F328P from one .hex (chip setup, EEPROM)
+// Module setup byte (EEPROM address 1000, shared by all firmwares): encoder direction and panel
+// orientation. Stitch draws with U8x8, so only the plain parts of the header are used here
+// (msLoad(), the macros); the secret menu is Stitch's setup screen and writes the same byte.
+#include "ModuleSetup.h"
 #include <Wire.h>
 #include <U8x8lib.h>
 #include <avr/pgmspace.h>
@@ -201,6 +207,10 @@ volatile uint16_t bpm = 120;
 // Output mode
 enum OutMode : uint8_t { OUT_TRG = 0, OUT_GAT = 1, OUT_FF = 2 };
 volatile uint8_t outMode = OUT_TRG;
+
+// The module setup: oledFlip (panel upside down) and encDir (encoder reversed) are kept in the
+// shared byte, the secret menu and the serial commands O and E change it.
+static void saveModuleSetup();
 
 // step engine
 volatile uint8_t step_count = 1;  // 1..16
@@ -512,6 +522,10 @@ static void writeLEDsFast(uint8_t mask) {
   if (mapped & (1<<5)) PORTC |= _BV(LED6_PC_BIT); else PORTC &= ~_BV(LED6_PC_BIT);
 }
 
+static void saveModuleSetup() {
+  EEPROM.update(MS_ADDR, MS_TAG | (oledFlip ? MS_PANEL : 0) | (encDir < 0 ? MS_ENC : 0));
+}
+
 // ====== tiny serial (pattern + config) ======
 static char sBuf[64];
 static inline void serialInit() { Serial.begin(115200); }
@@ -638,7 +652,7 @@ static void serialPoll() {
   // O0/1 : OLED flip
   if (sBuf[0]=='O'){
     oledFlip = (sBuf[1]=='1')?1:0;
-    EEPROM.update(EE_OLED_ROT, oledFlip);
+    saveModuleSetup();
     applyOLEDflip(oledFlip); uiDirty=true;
     Serial.println(F("OK")); return;
   }
@@ -647,7 +661,7 @@ static void serialPoll() {
   if (sBuf[0]=='E'){
     bool ccw = (sBuf[1]=='1');
     encDir = ccw?-1:+1;
-    EEPROM.update(EE_ENC_DIR, ccw?1:0);
+    saveModuleSetup();
     Serial.println(F("OK")); return;
   }
 
@@ -769,8 +783,17 @@ void setup() {
   }
 
   // load config/state
-  oledFlip = ee[EE_OLED_ROT] ? 1 : 0; applyOLEDflip(oledFlip);
-  encDir   = ee[EE_ENC_DIR] ? -1 : +1;
+  // Encoder direction and panel orientation: the shared module setup byte is the truth. Where
+  // none is saved yet, a setup saved by an older Stitch (EE_OLED_ROT / EE_ENC_DIR) moves into it
+  // once, so existing modules keep theirs. Without either, the build's start values apply
+  // (ENCODER_REVERSED / ROTATE_PANEL, see ModuleSetup.h).
+  uint8_t m = msLoad();
+  if ((EEPROM.read(MS_ADDR) & 0xFC) != MS_TAG && (ee[EE_OLED_ROT] | ee[EE_ENC_DIR])) {
+    m = (ee[EE_OLED_ROT] ? MS_PANEL : 0) | (ee[EE_ENC_DIR] ? MS_ENC : 0);
+    EEPROM.update(MS_ADDR, MS_TAG | m);
+  }
+  oledFlip = (m & MS_PANEL) ? 1 : 0; applyOLEDflip(oledFlip);
+  encDir   = (m & MS_ENC) ? -1 : +1;
   clkSource= ee[EE_CLK_SRC];
   bpm      = constrain(ee[EE_TEMPO],60,240);
   genre    = constrain(ee[EE_GENRE],0,4);
@@ -1329,8 +1352,8 @@ void secretMenuLoop() {
     int step = (d > 0) ? +1 : -1;
     secretEncOld = now;
     switch (secretIndex) {
-      case 0: { uint8_t v = EEPROM.read(EE_OLED_ROT); v = (step>0)?1:0; EEPROM.update(EE_OLED_ROT,v); applyOLEDflip(v);} break;
-      case 1: { encDir = (step>0)?+1:-1; EEPROM.update(EE_ENC_DIR,(encDir==-1)?1:0);} break;
+      case 0: { oledFlip = (step>0)?1:0; saveModuleSetup(); applyOLEDflip(oledFlip);} break;  // the jacks swap with it
+      case 1: { encDir = (step>0)?+1:-1; saveModuleSetup();} break;
       case 2: { clkSource = (step>0)?CLK_INT:CLK_EXT; EEPROM.update(EE_CLK_SRC,clkSource);
                 if (clkSource==CLK_INT) internalClockStart(); else internalClockStop(); } break;
       case 3: { int v = (int)EEPROM.read(EE_RST) + step; if (v<0) v=3; if (v>3) v=0; EEPROM.update(EE_RST,(uint8_t)v); } break;
@@ -1382,7 +1405,7 @@ void drawSecretMenu(uint8_t) {
   if (oledPaused()) return;  // display guard pause: secretMenuLoop() draws it afterwards
   u8x8.clear();
   u8x8.setInverseFont(secretIndex == 0);
-  u8x8.setCursor(0, 0); u8x8.print(F("ROT ")); u8x8.print(EEPROM.read(EE_OLED_ROT)?F("180"):F("0"));
+  u8x8.setCursor(0, 0); u8x8.print(F("ROT ")); u8x8.print(oledFlip?F("180"):F("0"));
   u8x8.setInverseFont(secretIndex == 1);
   u8x8.setCursor(0, 1); u8x8.print(F("ENC ")); u8x8.print(encDir==-1?F("CC"):F("CW"));
   u8x8.setInverseFont(secretIndex == 2);

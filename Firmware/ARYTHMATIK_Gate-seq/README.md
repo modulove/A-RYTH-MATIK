@@ -74,20 +74,35 @@ The channel LEDs follow the outputs. The CLK LED is not used.
 - Until you have saved once, the patterns show whatever is in the memory (often all steps on, or
   leftovers from another firmware). Clear the steps you don't want and `SAVE`.
 
+### Module setup
+
+Hold the encoder button while switching the module on: a setup screen opens before Gate-seq starts.
+
+1. ENCODER: turn the knob clockwise. The screen finds out which encoder is fitted (encoders of
+   different batches turn the other way round) and shows NORMAL or REVERSED. Click.
+2. PANEL: turn to switch between NORMAL and UPSIDE DOWN. Upside down is for a module built for
+   the turned panel: the display is turned, CLK and RST swap, and OUT1-3 swap with OUT4-6 (with
+   their LEDs). Click.
+3. SAVE: click to save and start Gate-seq. Switching off before that keeps the old setup.
+
+The setup is one byte in the EEPROM (address 1000) that every firmware with the setup screen
+reads, so the module keeps it when another firmware is flashed.
+
 ## Flashing
 
 The easiest way is the [A-RYTH-MATIK firmware uploader](https://dl.modulove.io/arythmatik/) in
-Chrome. The same file runs on an Arduino Nano and on LGT8F328P Nano boards; on an LGT8F328P
-board leave "Use new bootloader" unchecked. Each release also has a `reversed` file for modules
-whose encoder turns the wrong way round.
+Chrome. It finds the board (Arduino Nano or LGT8F328P) by itself, and the same file runs on both.
+The encoder direction and an upside-down panel are set in the module setup; the `reversed` file
+of each release is only the start value for a module without a saved setup.
 
 Building it yourself (Arduino IDE or arduino-cli):
 
 - Board "Arduino Nano"; for LGT8F328P boards choose the processor "ATmega328P (Old Bootloader)".
 - Libraries: Encoder (PJRC), Adafruit GFX Library, Adafruit SSD1306.
-- Options: `ENCODER_REVERSED` (reverses the encoder); `PANEL_USD` turns the display upside down
-  (only the display, the jacks are not remapped). Uncomment them at the top of the sketch or pass
-  them as `-D` flags.
+- Options: `ENCODER_REVERSED` (encoder reversed) and `ROTATE_PANEL` (upside-down panel;
+  `PANEL_USD` is the old name) set the start values for a module without a saved setup;
+  uncomment them at the top of the sketch or pass them as `-D` flags. A saved module setup wins
+  over both.
 - The release builds pass `-DSSD1306_NO_SPLASH`: it leaves out the display library's unused
   splash logo (about 1.2 KB). Without it (for example in the Arduino IDE) the build still works,
   it is just bigger.
