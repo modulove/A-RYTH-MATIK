@@ -40,3 +40,9 @@
 [submodule "Firmware/ARYTHMATIK_Cartograph/src/libmodulove"]
 	path = Firmware/ARYTHMATIK_Cartograph/src/libmodulove
 	url = https://github.com/awonak/libModulove.git
+[submodule "Firmware/ARYTHMATIK_Zeitmaschine/src/libmodulove"]
+	path = Firmware/ARYTHMATIK_Zeitmaschine/src/libmodulove
+	url = https://github.com/awonak/libModulove.git
+[submodule "Firmware/ARYTHMATIK_BeatSeq/src/libmodulove"]
+	path = Firmware/ARYTHMATIK_BeatSeq/src/libmodulove
+	url = https://github.com/awonak/libModulove.git
