@@ -7,8 +7,9 @@ bouncing ball.
 
 ## What it does
 
-The module is split into two sides. Side A is clocked from the RST jack, side B from the CLK
-jack. Each side runs one of five modes:
+The module is split into two sides. Side A (OUT1-3) is clocked from the CLK jack, side B
+(OUT4-6) from the RST jack: each side from the jack above its outputs. (Before December 2026,
+side A ran from RST and side B from CLK.) Each side runs one of five modes:
 
 - **Buds** (probability): on every clock a coin flip decides. With the set probability the main
   output fires, otherwise the inverted output fires.
@@ -56,7 +57,7 @@ What turning does in each mode:
 
 | | Side A | Side B |
 |---|---|---|
-| Clock input | RST | CLK |
+| Clock input | CLK | RST |
 | Main output | OUT2 | OUT5 |
 | Inverted output | OUT1 | OUT4 |
 | Clock output | OUT3 | OUT6 |
