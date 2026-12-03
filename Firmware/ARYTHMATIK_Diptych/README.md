@@ -23,7 +23,7 @@ and hi-hat on three outputs. The two grids can share the clock or run as two ind
   7 = always (first start), 0 = never.
 - Each grid has its own clock divider (/1-/8). Both grids run 16 or 32 steps.
 - Clock: **linked** (both grids from CLK, RST resets or does one of the other RST functions) or
-  **dual** (G1 from RST, G2 from CLK, two independent sides). The first start uses linked: it
+  **dual** (G1 from CLK, G2 from RST, two independent sides). The first start uses linked: it
   works with a single clock cable and is how the concept version worked.
 - Moving a cursor changes the pattern from the next step on, without a restart.
 
@@ -39,7 +39,7 @@ and hi-hat on three outputs. The two grids can share the clock or run as two ind
   thin mark = probability below 7, no mark = probability 0. The line under it marks the step
   that played last.
 
-At power-up it shows "Diptych - beta b2" (1.5 s). The clock, RST and the outputs already run
+At power-up it shows "Diptych - beta b3" (1.5 s). The clock, RST and the outputs already run
 during this screen. Turning or pressing the encoder ends it early (and does what it always does).
 
 ## Controls
@@ -79,7 +79,7 @@ Menu items:
 | G2 div | /1-/8 | G2 clock divider |
 | G2 fill | 0-7 | G2 FILL |
 | Length | 16, 32 | steps of both grids |
-| RST | reset, clk-G2, rnd-G1, rnd-G2, rnd-12 | what the RST input does with the linked clock (with the dual clock it reads "G1 clk" and can't be changed) |
+| RST | reset, clk-G2, rnd-G1, rnd-G2, rnd-12 | what the RST input does with the linked clock (with the dual clock it reads "G2 clk" and can't be changed) |
 | Out | trig, gate, flip | output mode (see below); a change sets all outputs low |
 | Anchor | off, on | cursor anchor (as the double click) |
 | Probability | | opens the probability box (as the triple click) |
@@ -92,8 +92,8 @@ upside-down panel are not menu items: they are set in the module setup (below).
 
 | | Linked clock | Dual clock |
 |---|---|---|
-| CLK | clock of both grids (G2: not in RST mode clk-G2) | clock of G2 |
-| RST | menu item RST: reset, clk-G2 (clock of G2), rnd-G1, rnd-G2, rnd-12 | clock of G1 |
+| CLK | clock of both grids (G2: not in RST mode clk-G2) | clock of G1 |
+| RST | menu item RST: reset, clk-G2 (clock of G2), rnd-G1, rnd-G2, rnd-12 | clock of G2 |
 | Reset | RST in mode reset, or menu Reset steps | menu Reset steps |
 | OUT1, OUT2, OUT3 | G1 BD, SD, HH | G1 BD, SD, HH |
 | OUT4, OUT5, OUT6 | G2 BD, SD, HH | G2 BD, SD, HH |
@@ -148,6 +148,9 @@ The setup is one byte in the EEPROM (address 1000) that every firmware with the 
 reads, so the module keeps it when another firmware is flashed.
 
 ## Beta
+
+Beta b3: the dual clock runs G1 from CLK and G2 from RST, so each grid follows the jack
+above its outputs, as with the RST mode clk-G2 (before: G1 from RST, G2 from CLK).
 
 Beta b2: module setup: hold the button while switching on; the reversed file is no longer needed.
 The menu items OLED and Encoder are gone (the module setup does both for every firmware); the
