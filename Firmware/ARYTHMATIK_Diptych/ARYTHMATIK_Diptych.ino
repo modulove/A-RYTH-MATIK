@@ -6,7 +6,7 @@
 #include <FastGPIO.h>
 
 /*
- * Diptych - two Grids-style drum maps side by side (beta b2)
+ * Diptych - two Grids-style drum maps side by side (beta b3)
  *
  * Each half of the display is a 16 x 8 map. Every cell blends four EDM corner patterns of 32
  * steps (NW House, NE Techno, SW D&B / Breaks, SE Trap / Half-time) by its distance to the
@@ -24,8 +24,9 @@
  *           clk-G2  RST is G2's clock (G1 runs from CLK)
  *           rnd-G1 / rnd-G2 / rnd-12   a rising edge moves the cursor of G1 / G2 / both to a
  *                   random cell (in the interrupt: the next clock plays it)
- *   dual    two independent sides as in Buds: G1 runs from RST, G2 from CLK, each with its own
- *           edges, divider, steps, clock period and trigger ends. Reset: menu "Reset steps".
+ *   dual    two independent sides: G1 runs from CLK, G2 from RST (each grid from the jack above
+ *           its outputs), each with its own edges, divider, steps, clock period and trigger
+ *           ends. Reset: menu "Reset steps".
  * Each input's period is measured on its rising edges; a grid's gates follow the period of the
  * input that clocks it. A divided grid plays on the first edge after a reset, then every n-th.
  *
@@ -48,7 +49,7 @@
  *          maps. Reset steps asks first. Anchor and Probability are in the menu too.
  * Everything (cursors, anchor, probabilities, menu) is saved 3 s after the last change.
  *
- * Start screen "Diptych / beta b2" for 1.5 s; the clock, RST and the outputs already run.
+ * Start screen "Diptych / beta b3" for 1.5 s; the clock, RST and the outputs already run.
  */
 
 // Configuration flags
@@ -474,15 +475,15 @@ void onInputChange() {
   bool r = rose & rstBit, c = rose & clkBit;
   if (!r && !c) return;
   uint32_t now = micros();
-  if (clockMode == CLK_DUAL) {  // G1 from RST, G2 from CLK, each on its own
+  if (clockMode == CLK_DUAL) {  // G1 from CLK, G2 from RST, each on its own
     uint8_t b = 0;
     if (r) {
       measure(IN_RST, now);
-      b = stepGrid(0);
+      b = stepGrid(1);
     }
     if (c) {
       measure(IN_CLK, now);
-      b |= stepGrid(1);
+      b |= stepGrid(0);
     }
     fireOutputs(b);
     return;
@@ -536,7 +537,7 @@ static void startClock() {
 
 // The input that clocks grid g.
 static uint8_t gridInput(uint8_t g) {
-  if (clockMode == CLK_DUAL) return g ? IN_CLK : IN_RST;
+  if (clockMode == CLK_DUAL) return g ? IN_RST : IN_CLK;
   return (g && rstMode == RST_CLK_G2) ? IN_RST : IN_CLK;
 }
 
@@ -782,7 +783,7 @@ static uint8_t itemHi(uint8_t i) {
 static uint8_t itemKind(uint8_t i) {
   return pgm_read_byte(&MENU[i].kind);
 }
-static bool itemLocked(uint8_t i) {  // RST clocks G1 in dual mode
+static bool itemLocked(uint8_t i) {  // RST clocks G2 in dual mode
   return i == M_RST && clockMode == CLK_DUAL;
 }
 
@@ -1099,7 +1100,7 @@ static const __FlashStringHelper *msgText(uint8_t m) {
     case MSG_ANCHOR_ON: return F("ANCHOR ON");
     case MSG_ANCHOR_OFF: return F("ANCHOR OFF");
     case MSG_RESET: return F("STEPS RESET");
-    default: return F("dual: RST = G1 clock");
+    default: return F("dual: RST = G2 clock");
   }
 }
 
@@ -1137,7 +1138,7 @@ static void valueText(uint8_t i, uint8_t v, char *b) {
       return;
     case M_CLOCK: s = v ? PSTR("dual") : PSTR("linked"); break;
     case M_LENGTH: s = v ? PSTR("32") : PSTR("16"); break;
-    case M_RST: s = itemLocked(i) ? PSTR("G1 clk") : RST_NAMES[v]; break;
+    case M_RST: s = itemLocked(i) ? PSTR("G2 clk") : RST_NAMES[v]; break;
     case M_OUT: s = OUT_NAMES[v]; break;
     case M_ANCHOR: s = v ? PSTR("on") : PSTR("off"); break;
     default: s = PSTR("\x10"); break;  // an action: arrow
@@ -1169,11 +1170,11 @@ static const __FlashStringHelper *menuHint() {
   if (confirming) return F("click: yes  turn: no");
   if (editing) return F("\x1b\x1a change  click: ok");
   switch (menuFocus) {
-    case M_CLOCK: return clockMode == CLK_DUAL ? F("dual: RST\x1aG1 CLK\x1aG2") : F("linked: CLK\x1aG1+G2");
+    case M_CLOCK: return clockMode == CLK_DUAL ? F("dual: CLK\x1aG1 RST\x1aG2") : F("linked: CLK\x1aG1+G2");
     case M_ANCHOR: return F("click: edit  maps: 2x");
     case M_PROB: return F("click: open  maps: 3x");
     case M_RESET: return F("click: reset steps");
-    default: return itemLocked(menuFocus) ? F("dual: RST = G1 clock") : F("\x18\x19 move  click: edit");
+    default: return itemLocked(menuFocus) ? F("dual: RST = G2 clock") : F("\x18\x19 move  click: edit");
   }
 }
 
@@ -1305,7 +1306,7 @@ static void drawIntro() {
   d.print(F("Diptych"));
   d.setTextSize(1);
   d.setCursor(43, 42);
-  d.print(F("beta b2"));
+  d.print(F("beta b3"));
 }
 
 // Draw the current state and send it. False = not shown (display bus guard: try again).
