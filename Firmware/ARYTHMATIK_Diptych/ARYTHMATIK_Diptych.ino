@@ -1,11 +1,12 @@
 #include "LGT8F_Compat.h"  // Nano + LGT8F328P from one .hex (chip setup, EEPROM) - must be the first include
+#include "ModuleSetup.h"  // encoder direction and panel orientation, saved for the whole module
 #include "src/libmodulove/arythmatik.h"
 #include <avr/pgmspace.h>
 #include <util/atomic.h>
 #include <FastGPIO.h>
 
 /*
- * Diptych - two Grids-style drum maps side by side (beta b1)
+ * Diptych - two Grids-style drum maps side by side (beta b2)
  *
  * Each half of the display is a 16 x 8 map. Every cell blends four EDM corner patterns of 32
  * steps (NW House, NE Techno, SW D&B / Breaks, SE Trap / Half-time) by its distance to the
@@ -47,7 +48,7 @@
  *          maps. Reset steps asks first. Anchor and Probability are in the menu too.
  * Everything (cursors, anchor, probabilities, menu) is saved 3 s after the last change.
  *
- * Start screen "Diptych / beta b1" for 1.5 s; the clock, RST and the outputs already run.
+ * Start screen "Diptych / beta b2" for 1.5 s; the clock, RST and the outputs already run.
  */
 
 // Configuration flags
@@ -59,22 +60,10 @@
 #define ENCODER_REVERSED
 #endif
 
-// The flags set the first-start values of the menu items OLED and Encoder. Settings saved by a
-// build with other flags keep everything but these two (so a newly flashed variant does what it
-// says).
-#ifdef ROTATE_PANEL
-#define BUILD_ROTATED 1
-#else
-#define BUILD_ROTATED 0
-#endif
-#ifdef ENCODER_REVERSED
-#define BUILD_ENC_REVERSED 1
-#else
-#define BUILD_ENC_REVERSED 0
-#endif
-#define BUILD_FLAGS (BUILD_ROTATED | (BUILD_ENC_REVERSED << 1))
+// Encoder direction and panel orientation come from the module setup (ModuleSetup.h; hold the
+// button while switching on). The flags above only give the start values until one is saved.
 
-// Physical pins, panel the normal way up. "OLED 180" (menu, or ROTATE_PANEL) swaps the jacks in
+// Physical pins, panel the normal way up. An upside-down panel (module setup) swaps the jacks in
 // software: logical OUT1-3 / LED1-3 <-> physical OUT4-6 / LED4-6, CLK <-> RST. (libmodulove's
 // rotated pin table has OUT4 on D1 instead of D5, so the outputs are set here.)
 typedef FastGPIO::Pin<5> PinOut1;
@@ -165,7 +154,7 @@ enum : uint8_t { ANIM_NONE, ANIM_TO_MENU, ANIM_TO_MAPS, ANIM_GROW, ANIM_PING };
 enum : uint8_t { MSG_NONE, MSG_ANCHOR_ON, MSG_ANCHOR_OFF, MSG_RESET, MSG_DUAL_RST };
 enum : uint8_t {
   M_CLOCK, M_G1_DIV, M_G1_FILL, M_G2_DIV, M_G2_FILL, M_LENGTH, M_RST, M_OUT, M_ANCHOR, M_PROB,
-  M_RESET, M_ROTATE, M_ENC, M_COUNT
+  M_RESET, M_COUNT
 };
 enum : uint8_t { K_NUM, K_CHOICE, K_ACTION };
 
@@ -182,9 +171,7 @@ struct Grid {
 // Settings, saved in EEPROM as one block (EEPROM.put = one page swap on the LGT8F).
 struct DiptychSettings {
   char magic[4];        // "DGR1"
-  uint8_t build;        // BUILD_FLAGS of the firmware that saved them
-  uint8_t rotated;      // menu OLED: 0 / 180
-  uint8_t encReversed;  // menu Encoder: fwd / rev
+  uint8_t unused[3];    // were: build flags, OLED, Encoder (now the module setup); old values ignored
   uint8_t anchored;     // cursor anchor
   uint8_t clockMode;    // CLK_LINKED / CLK_DUAL
   uint8_t seqLength;    // 16 or 32
@@ -238,8 +225,6 @@ const MenuItem MENU[M_COUNT] PROGMEM = {
   { "Anchor", 0, 1, K_CHOICE },
   { "Probability", 0, 0, K_ACTION },
   { "Reset steps", 0, 0, K_ACTION },
-  { "OLED", 0, 1, K_CHOICE },
-  { "Encoder", 0, 1, K_CHOICE },
 };
 const char RST_NAMES[RST_MODE_COUNT][7] PROGMEM = { "reset", "clk-G2", "rnd-G1", "rnd-G2", "rnd-12" };
 const char OUT_NAMES[OUT_MODE_COUNT][5] PROGMEM = { "trig", "gate", "flip" };
@@ -253,11 +238,11 @@ volatile uint8_t clockMode = CLK_LINKED;
 volatile uint8_t seqLength = NUM_STEPS;  // 16 or 32
 volatile uint8_t rstMode = RST_RESET;
 volatile uint8_t outMode = OUT_TRIG;
-volatile uint8_t rotated = BUILD_ROTATED;  // jacks swapped (menu OLED 180)
-volatile uint8_t outState;                 // logical outputs high, bit 0 = OUT1
-volatile uint8_t timedMask;                // outputs Timer2 ends (trig / gate mode)
-volatile uint8_t cursorMoves;              // +1 when RST moved a cursor (redraw)
-volatile uint8_t edgeSeen;                 // bit n: input n had a rising edge since power-up
+uint8_t ms;                    // module setup: MS_ENC, MS_PANEL (ModuleSetup.h); set once in setup()
+volatile uint8_t outState;     // logical outputs high, bit 0 = OUT1
+volatile uint8_t timedMask;    // outputs Timer2 ends (trig / gate mode)
+volatile uint8_t cursorMoves;  // +1 when RST moved a cursor (redraw)
+volatile uint8_t edgeSeen;     // bit n: input n had a rising edge since power-up
 volatile uint8_t edgeCount[2];             // rising edges per input (low 8 bits): clock lamps
 volatile uint32_t lastEdgeUs[2];           // last rising edge per input
 volatile uint32_t periodUs[2] = { DEFAULT_PERIOD_US, DEFAULT_PERIOD_US };  // smoothed
@@ -279,7 +264,6 @@ bool editing = false;   // menu / probability box: turning changes the value
 bool confirming = false;  // Reset steps asks first
 bool probFromMenu = false;
 bool anchored = false;
-bool encReversed = BUILD_ENC_REVERSED;
 bool introOn = true;
 bool redraw = true;
 bool settingsDirty = false;
@@ -318,7 +302,7 @@ static inline uint16_t nextRand() {
 // Six outputs and their LEDs, bit 0 = OUT1 (logical). FastGPIO writes are single sbi/cbi
 // instructions: fast, and safe next to the main loop.
 static void writeOutputs(uint8_t m) {
-  if (rotated) m = ((m << 3) | (m >> 3)) & 0x3F;  // panel turned: OUT1-3 are the jacks OUT4-6
+  if (ms & MS_PANEL) m = ((m << 3) | (m >> 3)) & 0x3F;  // panel turned: OUT1-3 are the jacks OUT4-6
   PinOut1::setOutputValue(m & 0x01);
   PinLed1::setOutputValue(m & 0x01);
   PinOut2::setOutputValue(m & 0x02);
@@ -484,8 +468,8 @@ void onInputChange() {
   uint8_t rose = pins & ~pinsPrev;
   uint8_t changed = pins ^ pinsPrev;
   pinsPrev = pins;
-  uint8_t clkBit = rotated ? PB_D11 : PB_D13;
-  uint8_t rstBit = rotated ? PB_D13 : PB_D11;
+  uint8_t clkBit = (ms & MS_PANEL) ? PB_D11 : PB_D13;
+  uint8_t rstBit = (ms & MS_PANEL) ? PB_D13 : PB_D11;
   if (changed & clkBit) PinClkLed::setOutputValue(pins & clkBit);  // CLK LED mirrors CLK in
   bool r = rose & rstBit, c = rose & clkBit;
   if (!r && !c) return;
@@ -624,10 +608,6 @@ void loadSettings() {
   DiptychSettings st;
   EEPROM.get(0, st);
   if (st.magic[0] != 'D' || st.magic[1] != 'G' || st.magic[2] != 'R' || st.magic[3] != '1') return;
-  if (st.build == BUILD_FLAGS) {
-    rotated = inRange(st.rotated, 0, 1, BUILD_ROTATED);
-    encReversed = inRange(st.encReversed, 0, 1, BUILD_ENC_REVERSED);
-  }
   anchored = st.anchored == 1;
   clockMode = inRange(st.clockMode, CLK_LINKED, CLK_DUAL, CLK_LINKED);
   seqLength = (st.seqLength == 16) ? 16 : NUM_STEPS;
@@ -648,9 +628,6 @@ void saveSettings() {
   st.magic[1] = 'G';
   st.magic[2] = 'R';
   st.magic[3] = '1';
-  st.build = BUILD_FLAGS;
-  st.rotated = rotated;
-  st.encReversed = encReversed;
   st.anchored = anchored;
   st.clockMode = clockMode;
   st.seqLength = seqLength;
@@ -673,7 +650,7 @@ void saveSettings() {
 
 static int16_t detents(EncoderButton &eb) {
   int16_t inc = eb.increment();
-  return encReversed ? inc : -inc;  // hw.eb is EncoderButton(2, 3); the other A-RYTH-MATIK firmware use (3, 2) as normal
+  return (ms & MS_ENC) ? inc : -inc;  // hw.eb counts the other way round than a normal encoder
 }
 
 // The original's acceleration for the cursors: x2 under 70 ms, x4 under 25 ms between detents.
@@ -820,8 +797,6 @@ static uint8_t itemValue(uint8_t i) {
     case M_RST: return rstMode;
     case M_OUT: return outMode;
     case M_ANCHOR: return anchored;
-    case M_ROTATE: return rotated;
-    case M_ENC: return encReversed;
     default: return 0;
   }
 }
@@ -865,14 +840,6 @@ static void setItem(uint8_t i, uint8_t v) {
       }
       break;
     case M_ANCHOR: anchored = v; break;
-    case M_ROTATE:
-      ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
-        rotated = v;
-        writeOutputs(outState);  // the outputs move to their jacks on the turned panel
-      }
-      hw.display.setRotation(v ? 2 : 0);
-      break;
-    case M_ENC: encReversed = v; break;
   }
   settingsChanged();
   redraw = true;
@@ -1173,8 +1140,6 @@ static void valueText(uint8_t i, uint8_t v, char *b) {
     case M_RST: s = itemLocked(i) ? PSTR("G1 clk") : RST_NAMES[v]; break;
     case M_OUT: s = OUT_NAMES[v]; break;
     case M_ANCHOR: s = v ? PSTR("on") : PSTR("off"); break;
-    case M_ROTATE: s = v ? PSTR("180") : PSTR("0"); break;
-    case M_ENC: s = v ? PSTR("rev") : PSTR("fwd"); break;
     default: s = PSTR("\x10"); break;  // an action: arrow
   }
   strcpy_P(b, s);
@@ -1340,7 +1305,7 @@ static void drawIntro() {
   d.print(F("Diptych"));
   d.setTextSize(1);
   d.setCursor(43, 42);
-  d.print(F("beta b1"));
+  d.print(F("beta b2"));
 }
 
 // Draw the current state and send it. False = not shown (display bus guard: try again).
@@ -1422,13 +1387,15 @@ static void updateTimers() {
 }
 
 void setup() {
+  // Encoder direction and panel orientation (setup screen with the button held at power-on).
+  ms = moduleSetup(hw.display);
+  hw.config.RotatePanel = ms & MS_PANEL;  // libmodulove turns the display (and its CLK/RST inputs)
   loadSettings();
   updateGateTicks(0, DEFAULT_PERIOD_US);
   updateGateTicks(1, DEFAULT_PERIOD_US);
 
   i2cGuardBegin();  // a stuck display bus can no longer freeze the module
-  hw.Init();        // (config.RotatePanel stays false: the panel rotation is done here)
-  hw.display.setRotation(rotated ? 2 : 0);
+  hw.Init();        // (the outputs and the CLK/RST bits are set here, not by libmodulove)
 
   // Outputs and LEDs as outputs, all low.
   PinOut1::setOutputLow();

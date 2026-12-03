@@ -39,7 +39,7 @@ and hi-hat on three outputs. The two grids can share the clock or run as two ind
   thin mark = probability below 7, no mark = probability 0. The line under it marks the step
   that played last.
 
-At power-up it shows "Diptych - beta b1" (1.5 s). The clock, RST and the outputs already run
+At power-up it shows "Diptych - beta b2" (1.5 s). The clock, RST and the outputs already run
 during this screen. Turning or pressing the encoder ends it early (and does what it always does).
 
 ## Controls
@@ -84,10 +84,9 @@ Menu items:
 | Anchor | off, on | cursor anchor (as the double click) |
 | Probability | | opens the probability box (as the triple click) |
 | Reset steps | | both grids back to step 1: click, then click again to confirm ("STEPS RESET"); turning cancels |
-| OLED | 0, 180 | 180 = for a panel mounted upside down: the display is turned and the jacks are swapped to match (OUT1-3 <-> OUT4-6 with their LEDs, CLK <-> RST) |
-| Encoder | fwd, rev | encoder direction |
 
-Choices go round when turned; numbers stop at their ends.
+Choices go round when turned; numbers stop at their ends. The encoder direction and an
+upside-down panel are not menu items: they are set in the module setup (below).
 
 ## Inputs and outputs
 
@@ -134,9 +133,27 @@ last change (as soon as no trigger or gate is high, at the latest 2 s later) and
 power-up. Cursor moves from RST (rnd modes) are saved with the next change. The step position is
 not saved.
 
+### Module setup
+
+Hold the encoder button while switching the module on: a setup screen opens before Diptych starts.
+
+1. ENCODER: turn the knob clockwise. The screen finds out which encoder is fitted (encoders of
+   different batches turn the other way round) and shows NORMAL or REVERSED. Click.
+2. PANEL: turn to switch between NORMAL and UPSIDE DOWN. Upside down is for a module built for
+   the turned panel: the display is turned, CLK and RST swap, and OUT1-3 swap with OUT4-6 (with
+   their LEDs). Click.
+3. SAVE: click to save and start Diptych. Switching off before that keeps the old setup.
+
+The setup is one byte in the EEPROM (address 1000) that every firmware with the setup screen
+reads, so the module keeps it when another firmware is flashed.
+
 ## Beta
 
-This is beta b1: the concept firmware brought to the timing and robustness of the released
+Beta b2: module setup: hold the button while switching on; the reversed file is no longer needed.
+The menu items OLED and Encoder are gone (the module setup does both for every firmware); the
+settings saved by b1 are kept, only their old OLED and Encoder values are ignored.
+
+Beta b1: the concept firmware brought to the timing and robustness of the released
 firmware. Differences from the concept version:
 
 - Triggers and gates start in the clock interrupt and are ended by a timer (before: ended by the
@@ -150,17 +167,17 @@ firmware. Differences from the concept version:
 - A divided grid plays on the first clock after a reset (before on the 2nd-8th).
 - The 5 ms window for a reset just after the clock is new.
 - In clk-G2 mode, G2's gates follow the RST period (before the CLK period).
-- OLED 180 also swaps the outputs (before only the display and CLK/RST, until a restart).
-- Encoder fwd turns the way the other A-RYTH-MATIK firmware do (before the other way round).
+- An upside-down panel also swaps the outputs (before only the display and CLK/RST, until a restart).
+- The encoder turns the way the other A-RYTH-MATIK firmware do (before the other way round).
 - The cursor of the inactive grid is hollow (before it looked filled).
 - New settings format: settings saved by the concept version are not taken over.
 
 ## Flashing
 
 The easiest way is the [A-RYTH-MATIK firmware uploader](https://dl.modulove.io/arythmatik/) in
-Chrome. The same file runs on an Arduino Nano and on LGT8F328P Nano boards; on an LGT8F328P
-board leave "Use new bootloader" unchecked. Each release also has a `reversed` file for modules
-whose encoder turns the wrong way round.
+Chrome. It finds the board (Arduino Nano or LGT8F328P) by itself, and the same file runs on both.
+The encoder direction and an upside-down panel are set in the module setup; the `reversed` file
+of each release is only the start value for a module without a saved setup.
 
 Building it yourself (Arduino IDE or arduino-cli):
 
@@ -168,10 +185,9 @@ Building it yourself (Arduino IDE or arduino-cli):
 - libModulove is a git submodule in `src/libmodulove`: clone the repository with
   `git clone --recursive` (or run `git submodule update --init`).
 - Libraries: FastGPIO (Pololu), EncoderButton, Adafruit GFX Library, Adafruit SSD1306.
-- Options: `ENCODER_REVERSED` (reverses the encoder), `ROTATE_PANEL` (upside-down panel). They
-  set the first-start values of the menu items Encoder and OLED. After flashing a build with
-  other options, these two start from the new build's values; the other settings are kept.
-  Uncomment them at the top of the sketch or pass them as `-D` flags.
+- Options: `ENCODER_REVERSED` (encoder reversed) and `ROTATE_PANEL` (upside-down panel) set the
+  start values for a module without a saved setup; uncomment them at the top of the sketch or
+  pass them as `-D` flags. A saved module setup wins over both.
 - The release builds pass `-DSSD1306_NO_SPLASH`: it leaves out the display library's unused
   splash logo (about 1.2 KB). Without it (for example in the Arduino IDE) the build still works,
   it is just bigger.

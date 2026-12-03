@@ -7,10 +7,11 @@ A-RYTH-MATIK. It is for testing and not part of the release build; the released 
 
 ![Euclid on the A-RYTH-MATIK display](../ARYTHMATIK_Euclid/img/Euclid_OLED.gif)
 
-> **Beta b2** - real Euclidean rhythms: the hits are spread over the channel's length. New in b2:
-> a [settings screen](#settings-screen) for the encoder direction and the display rotation. See
+> **Beta b3** - real Euclidean rhythms: the hits are spread over the channel's length. New in b3:
+> the [module setup](#module-setup) (encoder direction and upside-down panel, shared by all
+> firmwares) replaces the hidden settings screen of b2. See [Beta b3](#beta-b3),
 > [Beta b2](#beta-b2) and [Beta b1](#beta-b1) for what changed compared with the release. The
-> start screen shows `BETA b2`.
+> start screen shows `BETA b3`.
 
 ## What it does
 
@@ -30,8 +31,8 @@ shows the selected top-menu item, the left edge the channel parameter you are ed
 
 ## Controls
 
-Turn faster for bigger steps. A long press means hold for about 0.4 s, then release. Holding for
-5 s opens the [settings screen](#settings-screen) instead.
+Turn faster for bigger steps. A long press means hold for about 0.4 s, then release. The
+[module setup](#module-setup) opens with the button held while switching on.
 
 ### Top menu
 
@@ -102,32 +103,19 @@ item.
 
 A click closes a page; it also closes by itself after 5 s without encoder activity.
 
-### Settings screen
+### Module setup
 
-A hidden screen for two settings of the module itself: the encoder direction and the display
-rotation. They are saved in the module, so the normal file works on every module. You no longer
-need the `reversed` file.
+Hold the encoder button while switching the module on: a setup screen opens before Euclid beta starts.
 
-To open it, hold the button for 5 s without turning it. Or hold the button while you power the
-module on: the screen opens 3 s after power-on. Release the button when you see `SETTINGS`.
+1. ENCODER: turn the knob clockwise. The screen finds out which encoder is fitted (encoders of
+   different batches turn the other way round) and shows NORMAL or REVERSED. Click.
+2. PANEL: turn to switch between NORMAL and UPSIDE DOWN. Upside down is for a module built for
+   the turned panel: the display is turned, CLK and RST swap, and OUT1-3 swap with OUT4-6 (with
+   their LEDs). Click.
+3. SAVE: click to save and start Euclid beta. Switching off before that keeps the old setup.
 
-| Page | Turn | Click |
-|---|---|---|
-| `ENCODER` | `NORMAL` / `REVERSED` | next page |
-| `DISPLAY` | `NORMAL` / `180°` | next page |
-| `SAVE+EXIT` | - | save and leave |
-
-- Turning either way switches the value, so it works even when the encoder turns the wrong way.
-  Each change shows at once: the display turns over as soon as you switch it.
-- `REVERSED` reverses the encoder, like the `reversed` file did.
-- `180°` turns the picture upside down. It does not swap the jacks: for an upside-down panel see
-  `ROTATE_PANEL` under [Flashing](#flashing).
-- Nothing is saved before `SAVE+EXIT`. Power off without it and the old settings come back.
-- The module keeps playing while the screen is open.
-- Without saved settings the module starts with the encoder and display normal (the `reversed`
-  file starts with the encoder reversed). The settings stay when the slots are filled anew (first
-  start, after another firmware). Another firmware can overwrite them; then the module starts
-  with these defaults again.
+The setup is one byte in the EEPROM (address 1000) that every firmware with the setup screen
+reads, so the module keeps it when another firmware is flashed.
 
 ## Inputs and outputs
 
@@ -142,7 +130,7 @@ The channel LEDs flash with the hits. The CLK LED flashes on every step (interna
 ## Settings
 
 Nothing is saved automatically: save to a slot when you like what you hear. The encoder direction
-and the display rotation are saved on the [settings screen](#settings-screen).
+and the panel orientation are saved in the [module setup](#module-setup).
 
 - A slot holds hits, offset, length, mute and probability of all six channels, plus the tempo
   and the clock source (internal / external).
@@ -152,12 +140,32 @@ and the display rotation are saved on the [settings screen](#settings-screen).
   usually starts fresh like this.
 - The random advance setting is not saved.
 
+## Beta b3
+
+Changes compared with beta b2:
+
+- **Shared module setup** instead of the hidden settings screen. The setup is the same for every
+  firmware with the setup screen (it is the same EEPROM byte, address 1000, in the same format as
+  b2 used), so the module keeps it when you flash another firmware. See
+  [Module setup](#module-setup).
+- The setup opens **only with the button held while switching on**, before the firmware starts.
+  The 5 s hold while the module runs is gone, and so is the power-on hold that opened the screen
+  3 s after power-on.
+- The panel setting now **swaps the jacks too**: upside down turns the display by 180 degrees,
+  swaps CLK with RST and OUT1-3 with OUT4-6 (with their LEDs). In b2 the display setting only
+  turned the picture. If you saved `180°` in b2 on a module with a normal panel, it now shows as
+  UPSIDE DOWN and swaps the jacks as well: open the module setup and set PANEL to NORMAL.
+- The start screen shows `BETA b3`.
+
+Slots and settings are compatible with b2, b1 and the release in both directions.
+
 ## Beta b2
 
 Changes compared with beta b1:
 
 - **Settings screen** for the encoder direction and the display rotation, saved in the module.
-  Hold the button for 5 s, or hold it while powering on. See [Settings screen](#settings-screen).
+  Hold the button for 5 s, or hold it while powering on. (Replaced in b3 by the
+  [module setup](#module-setup).)
 - One file for every module: the encoder direction no longer needs the `reversed` file. That file
   still works; it only starts with the encoder reversed until you save the settings screen.
 - A long press of 5 s or more now opens the settings screen. Shorter long presses work as before.
@@ -200,17 +208,18 @@ it to slot 11 if you like.
 
 The easiest way is the [A-RYTH-MATIK firmware uploader](https://dl.modulove.io/arythmatik/) in
 Chrome. The same file runs on an Arduino Nano and on LGT8F328P Nano boards; on an LGT8F328P
-board leave "Use new bootloader" unchecked. If the encoder turns the wrong way round, switch it on
-the [settings screen](#settings-screen); you don't need the `reversed` file any more.
+board leave "Use new bootloader" unchecked. If the encoder turns the wrong way round or the module
+is built for the turned panel, set it in the [module setup](#module-setup); you don't need the
+`reversed` file any more.
 
 Building it yourself (Arduino IDE or arduino-cli):
 
 - Board "Arduino Nano"; for LGT8F328P boards choose the processor "ATmega328P (Old Bootloader)".
 - Libraries: FastGPIO (Pololu), EncoderButton, Adafruit GFX Library, Adafruit SSD1306.
-- Options: `ENCODER_REVERSED` (starts with the encoder reversed), `ROTATE_PANEL` (upside-down
-  panel: swaps CLK with RST and outputs 1-3 with 4-6, starts with the display at 180°),
-  `DISABLE_BOOT_LOGO`. Uncomment them at the top of the sketch or pass them as `-D` flags. A
-  setting saved on the settings screen wins over the first two.
+- Options: `ENCODER_REVERSED` (encoder reversed) and `ROTATE_PANEL` (upside-down panel) set the
+  start values for a module without a saved setup; a saved module setup wins over both.
+  `DISABLE_BOOT_LOGO` leaves out the start logo. Uncomment them at the top of the sketch or pass
+  them as `-D` flags.
 - The release builds pass `-DSSD1306_NO_SPLASH`: it leaves out the display library's own
   splash logo (about 1.5 KB). Without it, for example in a plain Arduino IDE build, the sketch
   leaves out the Euclid logo instead: you see the library's logo at power-up, then the version

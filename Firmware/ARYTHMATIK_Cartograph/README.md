@@ -37,7 +37,7 @@ pick a spot on it, and the module plays bass drum, snare and hi-hat with their a
   beats.
 - The focused parameter is shown inverted (the map: a solid frame instead of a dotted one).
 
-At power-up it shows "Cartograph - beta b1" and the credit to Mutable Instruments Grids by Émilie
+At power-up it shows "Cartograph - beta b2" and the credit to Mutable Instruments Grids by Émilie
 Gillet (1.5 s). The clock, RST and the outputs already run during this screen. Turning or
 pressing the encoder ends it early (and does what it always does).
 
@@ -70,10 +70,9 @@ In the menu:
 | Clock in | 4, 8, 24 ppqn | resolution of the CLK input (and of the internal clock); a change starts the pattern from step 1, as in Grids |
 | Swing | off, on | Grids' swing (see above) |
 | Trigger | 1, 5, 10, 20 ms, gate | output length; gate = Grids' gate mode: high until the clock's falling edge |
-| Encoder | normal, reverse | encoder direction |
 | Reset step | | back to step 1 |
 | Save now | | saves at once |
-| Init all | | all settings back to the first-start values (not the encoder direction): asks first (turn to "yes", click); a double click within 5 s undoes it |
+| Init all | | all settings back to the first-start values (the module setup stays): asks first (turn to "yes", click); a double click within 5 s undoes it |
 | Exit | | back to the performance view |
 
 ## Inputs and outputs
@@ -111,15 +110,32 @@ are visible). The CLK LED mirrors the CLK input; with the internal clock it ligh
 ## Settings
 
 X, Y, fills, chaos and all menu items are saved 3 s after the last change and come back at
-power-up. On an LGT8F328P an EEPROM write stops the chip for about 46 ms, so there the save waits
+power-up. The encoder direction and the panel orientation are not here: they are in the module
+setup (below). On an LGT8F328P an EEPROM write stops the chip for about 46 ms, so there the save waits
 until no output is high and, with an external clock, until the next clock edge is at least 55 ms
 away (with a clock faster than that, e.g. 24 ppqn, it waits until the clock stops). With the
 internal clock that save delays the clock once by those 46 ms. "Save now" saves at once. The step
 position is not saved.
 
+## Module setup
+
+Hold the encoder button while switching the module on: a setup screen opens before Cartograph starts.
+
+1. ENCODER: turn the knob clockwise. The screen finds out which encoder is fitted (encoders of
+   different batches turn the other way round) and shows NORMAL or REVERSED. Click.
+2. PANEL: turn to switch between NORMAL and UPSIDE DOWN. Upside down is for a module built for
+   the turned panel: the display is turned, CLK and RST swap, and OUT1-3 swap with OUT4-6 (with
+   their LEDs). Click.
+3. SAVE: click to save and start Cartograph. Switching off before that keeps the old setup.
+
+The setup is one byte in the EEPROM (address 1000) that every firmware with the setup screen
+reads, so the module keeps it when another firmware is flashed.
+
 ## Beta
 
-This is beta b1, a new firmware (there was no concept version). Where it differs from Grids:
+This is beta b2, a new firmware (there was no concept version). Beta b2 has the module setup
+(see above) instead of the Encoder menu item: set the encoder direction there once. A direction
+saved by beta b1 is ignored. Where it differs from Grids:
 
 - Only the drum mode (no Euclidean mode), no MIDI, no tap tempo. X, Y, fills and chaos come from
   the encoder (Grids has knobs and CV inputs).
@@ -153,7 +169,7 @@ source of this firmware is in this folder.
 The easiest way is the [A-RYTH-MATIK firmware uploader](https://dl.modulove.io/arythmatik/) in
 Chrome. The same file runs on an Arduino Nano and on LGT8F328P Nano boards; on an LGT8F328P
 board leave "Use new bootloader" unchecked. Each release also has a `reversed` file for modules
-whose encoder turns the wrong way round.
+whose encoder turns the wrong way round (or use the module setup).
 
 Building it yourself (Arduino IDE or arduino-cli):
 
@@ -161,9 +177,8 @@ Building it yourself (Arduino IDE or arduino-cli):
 - libModulove is a git submodule in `src/libmodulove`: clone the repository with
   `git clone --recursive` (or run `git submodule update --init`).
 - Libraries: FastGPIO (Pololu), EncoderButton, Adafruit GFX Library, Adafruit SSD1306.
-- Options: `ENCODER_REVERSED` (reverses the encoder; the menu item Encoder turns it round again),
-  `ROTATE_PANEL` (upside-down panel). Uncomment them at the top of the sketch or pass them as
-  `-D` flags.
+- Options: `ENCODER_REVERSED` and `ROTATE_PANEL` set the start values of the module setup until a
+  setup is saved. Uncomment them at the top of the sketch or pass them as `-D` flags.
 - The release builds pass `-DSSD1306_NO_SPLASH`: it leaves out the display library's unused
   splash logo (about 1.2 KB). This firmware needs it: without it the build (about 30.8 KB) is
   too big for the Nano and for LGT8F328P boards.
