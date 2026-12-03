@@ -1,9 +1,9 @@
 # Euclid beta
 
 The beta of Euclid, the six-channel Euclidean rhythm generator and main firmware of the
-A-RYTH-MATIK. It is for testing and not part of the release build; the released Euclid is in
-[ARYTHMATIK_Euclid](../ARYTHMATIK_Euclid). Flash it from the
-[beta page](https://dl.modulove.io/arythmatik/beta/).
+A-RYTH-MATIK. It is for testing; the released Euclid is in
+[ARYTHMATIK_Euclid](../ARYTHMATIK_Euclid). Every release builds it too, for the
+[beta page](https://dl.modulove.io/arythmatik/beta/): flash it from there.
 
 ![Euclid on the A-RYTH-MATIK display](../ARYTHMATIK_Euclid/img/Euclid_OLED.gif)
 

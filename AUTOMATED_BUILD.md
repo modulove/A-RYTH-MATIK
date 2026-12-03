@@ -62,6 +62,21 @@ For each firmware listed in the workflow's `firmware` matrix:
 
 A new firmware folder is only built after it has been added to that list.
 
+### Betas
+
+The betas of the [beta page](https://dl.modulove.io/arythmatik/beta/) are listed in the
+`firmware` matrix of the workflow's `build_beta` job and built for every pull request and every
+release as well, so the website takes their `.hex` files from the release like the others:
+
+- **ARYTHMATIK_BeatSeq**, **ARYTHMATIK_Cartograph**, **ARYTHMATIK_Diptych**,
+  **ARYTHMATIK_Euclid-XOX**, **ARYTHMATIK_Euclid-beta**, **ARYTHMATIK_QuantumSequencer**,
+  **ARYTHMATIK_RedDots**, **ARYTHMATIK_Rendezvous**, **ARYTHMATIK_Zeitmaschine**,
+  **ARYTHMATIK_aColony**, **ARYTHMATIK_xRoads**
+
+They set the encoder direction in the module setup, so they have no reversed files: two files per
+beta (`FIRMWARE.nano.hex`, `FIRMWARE.nanoOldBootloader.hex`). The firmware page only shows the
+released firmware; the beta page links the betas' files.
+
 The system creates:
 
 ### Board Variants
@@ -72,7 +87,8 @@ The system creates:
 - `FIRMWARE.nano.reversed.hex` - Arduino Nano (Reversed Encoder)
 - `FIRMWARE.nanoOldBootloader.reversed.hex` - Arduino Nano Old Bootloader (Reversed Encoder)
 
-**Total**: 4 files per firmware × 11 firmware = **44 .hex files** per release
+**Total**: 4 files per firmware × 11 firmware = **44 .hex files**, plus 2 per beta × 11 betas =
+**22 .hex files**: 66 per release
 
 ## Dependencies
 
