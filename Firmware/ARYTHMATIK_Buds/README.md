@@ -100,12 +100,26 @@ The mode, probability, swing amount, divider and the three Bounce values of both
 are kept; Bounce then starts with 150 ms, 18 ms and 62 %. The toggle state, the selected side and
 the selected Bounce value are not saved.
 
+### Module setup
+
+Hold the encoder button while switching the module on: a setup screen opens before Buds starts.
+
+1. ENCODER: turn the knob clockwise. The screen finds out which encoder is fitted (encoders of
+   different batches turn the other way round) and shows NORMAL or REVERSED. Click.
+2. PANEL: turn to switch between NORMAL and UPSIDE DOWN. Upside down is for a module built for
+   the turned panel: the display is turned, CLK and RST swap, and OUT1-3 swap with OUT4-6 (with
+   their LEDs). Click.
+3. SAVE: click to save and start Buds. Switching off before that keeps the old setup.
+
+The setup is one byte in the EEPROM (address 1000) that every firmware with the setup screen
+reads, so the module keeps it when another firmware is flashed.
+
 ## Flashing
 
 The easiest way is the [A-RYTH-MATIK firmware uploader](https://dl.modulove.io/arythmatik/) in
-Chrome. The same file runs on an Arduino Nano and on LGT8F328P Nano boards; on an LGT8F328P
-board leave "Use new bootloader" unchecked. Each release also has a `reversed` file for modules
-whose encoder turns the wrong way round.
+Chrome. It finds the board (Arduino Nano or LGT8F328P) by itself, and the same file runs on both.
+The encoder direction and an upside-down panel are set in the module setup; the `reversed` file
+of each release is only the start value for a module without a saved setup.
 
 Building it yourself (Arduino IDE or arduino-cli):
 
@@ -113,10 +127,9 @@ Building it yourself (Arduino IDE or arduino-cli):
 - libModulove is a git submodule in `src/libmodulove`: clone the repository with
   `git clone --recursive` (or run `git submodule update --init`).
 - Libraries: FastGPIO (Pololu), EncoderButton, Adafruit GFX Library, Adafruit SSD1306.
-- Options: `ENCODER_REVERSED` (reverses the encoder); uncomment it at the top of the sketch or
-  pass it as a `-D` flag. The sketch also has `ROTATE_PANEL` (upside-down panel), but
-  libModulove's rotated pin table puts OUT4 on the wrong pin (D1 instead of D5), so it needs a
-  fix there first.
+- Options: `ENCODER_REVERSED` (encoder reversed) and `ROTATE_PANEL` (upside-down panel) set the
+  start values for a module without a saved setup; uncomment them at the top of the sketch or
+  pass them as `-D` flags. A saved module setup wins over both.
 - The release builds pass `-DSSD1306_NO_SPLASH`: it leaves out the display library's unused
   splash logo (about 1.2 KB). Without it (for example in the Arduino IDE) the build still works,
   it is just bigger.
