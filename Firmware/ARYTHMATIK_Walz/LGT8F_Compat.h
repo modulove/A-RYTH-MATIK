@@ -5,17 +5,22 @@
  * Include this instead of <EEPROM.h>, as the FIRST include of the sketch (before
  * any library header that includes <EEPROM.h>, e.g. libmodulove's arythmatik.h).
  *
- * Built for "Arduino Nano", the chip is detected before main() runs:
- * the LGT8F328P runs ATmega328P code, but its bootloader starts the sketch
- * with reset defaults (clock prescaler not set, emulated EEPROM off).
- * On an LGT8F chipInit() sets the clock to the 16 MHz the build expects and
- * switches the EEPROM on. On an ATmega328P nothing is changed.
+ * Built for "Arduino Nano", the chip is detected before main() runs, and nothing is
+ * written to a register unless the chip is known:
+ * - ATmega (signature 0x1E ..): nothing is changed, the real EEPROM is used.
+ * - LGT8F328P, proven by its flash mirror at data address 0x4000: the clock is set to the
+ *   16 MHz the build expects (the bootloader starts the sketch with reset defaults). The
+ *   emulated EEPROM (1 KB, in flash 0x7800-0x7FFF) is switched on only where no bootloader
+ *   can live in that area: the reset vector enters the LGT bootloader at 0x7400 and that
+ *   bootloader switches the same 1 KB EEPROM on itself, or there is no bootloader at all.
+ * - Anything else: nothing is changed, settings are not saved (chipSettingsSaved() false).
  * Built with the lgt8fx core (Board "LGT8F328"), the core sets the clock
  * (32 MHz by default) and only the EEPROM is switched on here.
  *
  * EEPROM is a drop-in replacement for the Arduino EEPROM object
  * (read, write, update, get, put, length). 1020 bytes are usable on the
- * LGT8F (the last 4 hold flags). Its EEPROM lives in flash: every write
+ * LGT8F (the last 4 hold flags). When settings can't be saved, length() is 0, read()
+ * returns 0xFF and writes are dropped. Its EEPROM lives in flash: every write
  * operation is a page swap that FREEZES the whole chip (CPU, timers,
  * interrupts) for ~46 ms (measured on an LGT8F328P, 2026-11-17).
  * - write()/update() write one byte = one page swap, only if the byte changed.
@@ -46,24 +51,70 @@
 #define LGT_GUID _SFR_MEM8(0xF3)  // 32-bit unique ID, 0xF3..0xF6
 #define LGT_EEPROM_SIZE 1020
 
+#define CHIP_ATMEGA 0
+#define CHIP_LGT 1
+#define CHIP_UNKNOWN 2
+#define STORE_EEPROM 0  // ATmega EEPROM
+#define STORE_LGT 1     // LGT8F: 1 KB EEPROM emulated in flash 0x7800-0x7FFF
+#define STORE_NONE 2    // not saved
+
 #if defined(__LGT8F__)
-#define IS_LGT true  // built with the lgt8fx core
+#define CHIP_KIND CHIP_LGT  // built with the lgt8fx core
+#define CHIP_STORE STORE_LGT
 #else
-// Set in .init3, before .bss is cleared, so it must live in .noinit.
-static uint8_t chipIsLGT __attribute__((section(".noinit")));
-#define IS_LGT (chipIsLGT != 0)
+// Set in .init3, before .bss is cleared, so they must live in .noinit.
+static uint8_t chipKind __attribute__((section(".noinit")));
+static uint8_t chipStore __attribute__((section(".noinit")));
+#define CHIP_KIND chipKind
+#define CHIP_STORE chipStore
+
+// The LGT8F maps the flash into data space at 0x4000. On an ATmega nothing is there.
+static bool lgtFlashMirror() {
+  for (uint8_t a = 0; a < 16; a++) {
+    if (*(volatile const uint8_t *)(0x4000 + a) != pgm_read_byte(a)) return false;
+  }
+  return true;
+}
+
+extern "C" void __init(void);  // program start (avr-libc), the target of an unpatched reset vector
+
+// The emulated EEPROM page-swaps flash 0x7800-0x7FFF, so it may only be switched on where no
+// bootloader can live there: the reset vector starts this program directly (no bootloader),
+// or it enters the LGT bootloader at 0x7400, which switches the same 1 KB EEPROM on itself
+// (ldi rX, 0x4C ; out ECCR, rX) and so keeps out of that area.
+static bool lgtStoreSafe() {
+  if (pgm_read_word(0) != 0x940C) return false;  // no jmp at the reset vector
+  uint16_t k = pgm_read_word(2);
+  if (k == (uint16_t)&__init) return true;
+  if (k != 0x7400 / 2) return false;
+  for (uint16_t a = 0x7400; a < 0x77FC; a += 2) {
+    uint16_t w = pgm_read_word(a);
+    if ((w & 0xFF0F) == 0xE40C && pgm_read_word(a + 2) == (0xBF06 | (w & 0x00F0))) return true;
+  }
+  return false;
+}
 #endif
+#define IS_LGT (CHIP_KIND == CHIP_LGT)
 
 static void __attribute__((noinline)) chipInit() {
 #if !defined(__LGT8F__)
-  // ATmega328/P/PB return their signature (0x1E 0x95 ..) for this read.
-  // The LGT8F has no signature row: the same LPM reads flash bytes 0 and 2,
-  // which hold the bootloader's jmp instruction.
-  chipIsLGT = !(boot_signature_byte_get(0x0000) == 0x1E && boot_signature_byte_get(0x0002) == 0x95);
-  if (!chipIsLGT) return;
+  chipKind = CHIP_ATMEGA;
+  chipStore = STORE_EEPROM;
+  // Every ATmega returns its signature for this read (328P 1E 95 0F, 328PB 1E 95 16, ...).
+  // The LGT8F has no signature row: the same LPM reads flash byte 0, 0x0C of a jmp.
+  if (boot_signature_byte_get(0x0000) == 0x1E) return;
+  chipKind = CHIP_UNKNOWN;
+  chipStore = STORE_NONE;
+  if (!lgtFlashMirror()) return;  // not proven to be an LGT8F: change nothing
+  chipKind = CHIP_LGT;
   // Internal 32 MHz RC divided by 2 = the 16 MHz this build was compiled for.
   CLKPR = 0x80;
   CLKPR = 0x01;
+  // ECCR holds its reset value 0x0C (or 0x4C when a bootloader set it): no other EEPROM size
+  // is preset, and the bootloader layout allows the 1 KB EEPROM.
+  uint8_t e = LGT_ECCR;
+  if ((e != 0x0C && e != 0x4C) || !lgtStoreSafe()) return;
+  chipStore = STORE_LGT;
 #endif
   // 1 KB emulated EEPROM, the same setting the LGT bootloader and core use.
   LGT_ECCR = 0x80;
@@ -76,7 +127,12 @@ static void __attribute__((naked, used, section(".init3"))) chipInitHook() {
 }
 
 static inline const __FlashStringHelper *chipName() {
-  return IS_LGT ? F("LGT8F328P") : F("ATmega328P");
+  return IS_LGT ? F("LGT8F328P") : CHIP_KIND == CHIP_ATMEGA ? F("ATmega328P") : F("unknown");
+}
+
+// false: settings are lost at power-off (unknown chip or LGT8F bootloader layout).
+static inline bool chipSettingsSaved() {
+  return CHIP_STORE != STORE_NONE;
 }
 
 // LGT8F unique ID, 0 on the ATmega328P.
@@ -96,12 +152,12 @@ static inline uint32_t chipRandomSeed() {
 
 struct ChipEEPROM {
   uint16_t length() {
-    return IS_LGT ? LGT_EEPROM_SIZE : E2END + 1;
+    return CHIP_STORE == STORE_LGT ? LGT_EEPROM_SIZE : CHIP_STORE == STORE_EEPROM ? E2END + 1 : 0;
   }
 
   __attribute__((noinline)) uint8_t read(int addr) {
-    if (!IS_LGT) return eeprom_read_byte((const uint8_t *)addr);
-    if ((uint16_t)addr >= LGT_EEPROM_SIZE) return 0xFF;
+    if (CHIP_STORE == STORE_EEPROM) return eeprom_read_byte((const uint8_t *)addr);
+    if (CHIP_STORE != STORE_LGT || (uint16_t)addr >= LGT_EEPROM_SIZE) return 0xFF;
     EEARL = addr & 0xFF;
     EEARH = addr >> 8;
     EECR |= (1 << EERE);
@@ -110,8 +166,8 @@ struct ChipEEPROM {
   }
 
   void update(int addr, uint8_t value) {
-    if (read(addr) == value) return;
-    if (!IS_LGT) {
+    if (CHIP_STORE == STORE_NONE || read(addr) == value) return;
+    if (CHIP_STORE == STORE_EEPROM) {
       eeprom_write_byte((uint8_t *)addr, value);
       return;
     }
@@ -138,9 +194,9 @@ struct ChipEEPROM {
 
   template<typename T> const T &put(int addr, const T &value) {
     const uint8_t *p = (const uint8_t *)&value;
-    if (IS_LGT) {
+    if (CHIP_STORE == STORE_LGT) {
       lgtWriteBlock(addr, p, sizeof(T));
-    } else {
+    } else if (CHIP_STORE == STORE_EEPROM) {
       for (uint16_t i = 0; i < sizeof(T); i++) update(addr + i, p[i]);
     }
     return value;
