@@ -101,8 +101,63 @@ jobs:
           name: release-artifacts-${{ matrix.boardpath }}-${{ matrix.firmware }}
           path: ./Firmware/release/*.hex
 
+  # The betas of the beta page (dl.modulove.io/arythmatik/beta/). They are built and attached to
+  # every release too, so the website takes their .hex files from the release like the others.
+  # They set the encoder direction in the module setup, so there is no reversed build.
+  build_beta:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        firmware: ["ARYTHMATIK_BeatSeq", "ARYTHMATIK_Cartograph", "ARYTHMATIK_Diptych", "ARYTHMATIK_Euclid-XOX", "ARYTHMATIK_Euclid-beta", "ARYTHMATIK_QuantumSequencer", "ARYTHMATIK_RedDots", "ARYTHMATIK_Rendezvous", "ARYTHMATIK_Zeitmaschine", "ARYTHMATIK_aColony", "ARYTHMATIK_xRoads"]
+        board: ["arduino:avr:nano", "arduino:avr:nano:cpu=atmega328old"]
+        include:
+          - board: arduino:avr:nano
+            boardpath: nano
+          - board: arduino:avr:nano:cpu=atmega328old
+            boardpath: nanoOldBootloader
+
+    steps:
+      - name: Clone repo
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Setup Arduino CLI
+        uses: arduino/setup-arduino-cli@v1.1.1
+
+      - name: Install Arduino platform and libraries
+        run: |
+          # The same as in build_arythmatik.
+          arduino-cli core update-index
+          arduino-cli core install arduino:avr
+          arduino-cli config init
+          arduino-cli config set library.enable_unsafe_install true
+          arduino-cli lib install --git-url https://github.com/pololu/fastgpio-arduino.git
+          arduino-cli lib install "Adafruit GFX Library"
+          arduino-cli lib install "Adafruit SSD1306"
+          arduino-cli lib install Encoder
+          arduino-cli lib install EncoderButton
+          arduino-cli lib install FastLED
+          arduino-cli lib install U8g2
+
+      - name: Compile beta and rename output file for release
+        working-directory: ./Firmware
+        run: |
+          # Same size limit and flags as the released firmware (see build_arythmatik).
+          SIZE_LIMIT="--build-property upload.maximum_size=29696"
+          FLAGS="-DSSD1306_NO_SPLASH"
+          arduino-cli compile -v -b ${{ matrix.board}} $SIZE_LIMIT --build-property "build.extra_flags=$FLAGS" ${{ matrix.firmware}} -e --output-dir=./build/${{ matrix.boardpath }}
+          mkdir -p ./release
+          cp ./build/${{ matrix.boardpath }}/${{ matrix.firmware }}.ino.hex ./release/${{ matrix.firmware }}.${{ matrix.boardpath }}.hex
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-artifacts-beta-${{ matrix.boardpath }}-${{ matrix.firmware }}
+          path: ./Firmware/release/*.hex
+
   release:
-    needs: [build_arythmatik]
+    needs: [build_arythmatik, build_beta]
     runs-on: ubuntu-latest
     steps:
       - name: Download release artifacts

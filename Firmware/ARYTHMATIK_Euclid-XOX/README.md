@@ -1,8 +1,8 @@
 # Euclid XOX (beta)
 
 Euclid with a step editor: every channel can play its Euclidean rhythm or a pattern you draw step
-by step, XOX style. It is a beta for testing and not part of the release build. Flash it from the
-[beta page](https://dl.modulove.io/arythmatik/beta/).
+by step, XOX style. It is a beta for testing. Every release builds it too, for the
+[beta page](https://dl.modulove.io/arythmatik/beta/): flash it from there.
 
 Euclid XOX is based on **EUCLID + XOX** by Joaquín Contreras Soto, a community fork of this
 firmware ([jkocontreras/A-RYTH-MATIK](https://github.com/jkocontreras/A-RYTH-MATIK), branch
