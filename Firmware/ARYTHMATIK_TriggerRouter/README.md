@@ -26,7 +26,7 @@ A-RYTH-MATIK firmware share:
 
 | Mode | Routing | `RST` |
 |---|---|---|
-| **Groups** | Each output plays 0 to 16 hits in a row before the next output takes over; 0 skips the output. Default: `1, 1, 2, 3, 3, 3`. | Back to the first group. |
+| **Groups** | Each output plays 0 to 16 hits in a row before the next output takes over; 0 skips the output. Default loop: `1, 1, 2, 3, 3, 3` (two hits on output 1, one on 2, three on 3). | Back to the first group. |
 | **Steps** | A loop of 1 to 16 steps moves on one step per hit. Each step is `OUT 1` to `OUT 6` or `-` for a rest. Default: `1, 2, 3, 4, 5, 6`. | Back to step 1. |
 | **Interval** | The time since the previous hit selects the output. Outputs 1 to 5 play gaps below 35, 70, 120, 200 and 350 ms; longer gaps play output 6. Each bound is set in 5 ms steps from 5 to 1000 ms and stays in order. | Forgets the previous hit. The first hit after `RST`, a mode change or 10 s of silence plays output 6. |
 | **Switch** | Every hit goes to one output. Set how many outputs take turns (1 to 6) and which one plays now (**Route**). | Selects the next output. |

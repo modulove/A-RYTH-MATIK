@@ -540,6 +540,7 @@ void setup() {
     clockMask = _BV(PB3);
     resetMask = _BV(PB5);
   }
+  encoderPosition = encoder.read() / 4;  // turns made on the setup screen do not count
 
   pinMode(clockPin, INPUT);
   pinMode(resetPin, INPUT);

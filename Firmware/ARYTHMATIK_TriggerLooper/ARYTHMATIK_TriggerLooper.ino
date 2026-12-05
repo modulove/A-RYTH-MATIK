@@ -1087,6 +1087,7 @@ void setup() {
     clockMask = _BV(PB3);
     recordMask = _BV(PB5);
   }
+  encoderPosition = encoder.read() / 4;  // turns made on the setup screen do not count
 
   // Inputs: CLK and RST without pull-ups, the button with one. Outputs and LEDs low.
   DDRB &= ~(_BV(PB3) | _BV(PB4) | _BV(PB5));
