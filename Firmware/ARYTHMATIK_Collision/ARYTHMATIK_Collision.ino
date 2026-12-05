@@ -393,15 +393,10 @@ class CollisionDisplay : public Adafruit_GFX {
   }
 
   void drawBoot() {
-    if (covers(0, 7)) {  // the detected chip, between the corners
+    if (covers(0, 7)) {  // the version top left, the detected chip top right
+      textAt(0, 0, F(FW_VERSION));
       const __FlashStringHelper* chip = chipName();
-      textAt((128 - strlen_P(reinterpret_cast<PGM_P>(chip)) * 6) / 2, 0, chip);
-    }
-    if (covers(3, 10)) {
-      drawFastHLine(3, 3, 13, 1);
-      drawFastVLine(3, 3, 8, 1);
-      drawFastHLine(112, 3, 13, 1);
-      drawFastVLine(124, 3, 8, 1);
+      textAt(128 - strlen_P(reinterpret_cast<PGM_P>(chip)) * 6, 0, chip);
     }
     if (covers(8, 28)) {
       drawFastHLine(17, 26, 22, 1);
@@ -414,7 +409,7 @@ class CollisionDisplay : public Adafruit_GFX {
       textAt(10, 34, F("COLLISION"), 2);
     }
     if (covers(54, 61)) {
-      textAt(4, 54, F(FW_VERSION));
+      drawFastHLine(17, 57, 25, 1);
       textAt(52, 54, F("s0ca"));
       drawFastHLine(86, 57, 25, 1);
     }
