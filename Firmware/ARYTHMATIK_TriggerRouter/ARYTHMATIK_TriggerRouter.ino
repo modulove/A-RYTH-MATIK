@@ -1,3 +1,12 @@
+// Trigger Router for the A-RYTH-MATIK, by Mathias (s0ca):
+// https://github.com/s0ca/A-RYTH-MATIK_CFW (Trigger Router).
+// Beta for the Modulove beta page: one .hex for Arduino Nano and LGT8F328P boards
+// (LGT8F_Compat.h), the module setup (ModuleSetup.h: encoder direction, upside-down panel),
+// the display bus guard.
+
+#include "LGT8F_Compat.h"  // first: chip detection, EEPROM, I2C guard
+#include "ModuleSetup.h"
+
 #include <Arduino.h>
 #include <Encoder.h>
 #include <Wire.h>
@@ -7,16 +16,19 @@
 #include "PageOled.h"
 #include "TriggerRouter.h"
 
-// Standard Modulove panel orientation.
+#define FW_VERSION "beta b1"
+
 constexpr uint8_t clockPin = 13;
 constexpr uint8_t resetPin = 11;
 constexpr uint8_t buttonPin = 12;
 constexpr uint8_t clockLedPin = 4;
 constexpr uint8_t outputPins[] = {5, 6, 7, 8, 9, 10};
 constexpr uint8_t ledPins[] = {A0, A1, A2, 0, 1, A3};
-constexpr uint8_t clockMask = _BV(PB5);
-constexpr uint8_t resetMask = _BV(PB3);
-constexpr uint8_t inputMask = clockMask | resetMask;
+constexpr uint8_t inputMask = _BV(PB5) | _BV(PB3);
+// CLK and RST swap on an upside-down panel (module setup)
+uint8_t clockMask = _BV(PB5);
+uint8_t resetMask = _BV(PB3);
+uint8_t ms = 0;  // module setup: MS_ENC, MS_PANEL (ModuleSetup.h)
 constexpr uint16_t timerTicksPerUs = F_CPU / 8 / 1000000UL;
 constexpr uint16_t pulseTicks = 3000 * timerTicksPerUs;
 constexpr uint16_t retriggerTicks = 250 * timerTicksPerUs;
@@ -31,7 +43,6 @@ constexpr uint8_t allPages = 0xff;
 constexpr uint8_t homeModePage = _BV(2);
 constexpr uint8_t homeOutputPage = _BV(4);
 constexpr uint8_t homeDetailsPage = _BV(5);
-constexpr uint8_t menuEncoderPage = _BV(2);
 constexpr uint8_t settingsPromptPage = _BV(1);
 constexpr uint8_t settingsFieldPages = 0x7c;  // Rows 2 through 6.
 constexpr uint8_t switchRoutePage = _BV(3);
@@ -56,12 +67,11 @@ struct Pulse {
 uint8_t lastInputs = 0;
 Pulse pulses[TriggerRouter::OutputCount];
 
-enum class Screen : uint8_t { Home, ModeSettings, Menu };
+enum class Screen : uint8_t { Home, ModeSettings };
 
 struct Panel {
   volatile Screen screen = Screen::Home;  // Also read by the input ISR.
   bool editing = false;
-  bool reversed = false;
   uint8_t field = 0;
 };
 
@@ -78,8 +88,9 @@ uint32_t buttonChangedAt = 0;
 uint32_t pressedAt = 0;
 
 void writeOutput(uint8_t index, uint8_t level) {
-  digitalWrite(outputPins[index], level);
-  digitalWrite(ledPins[index], level);
+  const uint8_t board = msOut(index, ms);  // OUT1-3 and OUT4-6 swap upside down
+  digitalWrite(outputPins[board], level);
+  digitalWrite(ledPins[board], level);
 }
 
 void pulseHigh(uint8_t index, Pulse& pulse) {
@@ -264,11 +275,9 @@ void updateEncoder() {
   if (position == encoderPosition) {
     return;
   }
-  const long delta = panel.reversed ? encoderPosition - position : position - encoderPosition;
+  // clockwise: up; the module setup can reverse it
+  const long delta = (ms & MS_ENC) ? encoderPosition - position : position - encoderPosition;
   encoderPosition = position;
-  if (panel.screen == Screen::Menu) {
-    return;
-  }
   ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
     if (panel.screen == Screen::Home) {
       const long mode = static_cast<uint8_t>(router.mode) + delta;
@@ -320,12 +329,11 @@ void updateButton(uint32_t now) {
   const bool held = buttonChangedAt - pressedAt >= holdMs;
   ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
     if (held) {
-      panel.screen = panel.screen == Screen::Home ? Screen::Menu : Screen::Home;
-      panel.editing = false;
-      dirtyPages = allPages;
-    } else if (panel.screen == Screen::Menu) {
-      panel.reversed = !panel.reversed;
-      dirtyPages |= menuEncoderPage;
+      if (panel.screen == Screen::ModeSettings) {
+        panel.screen = Screen::Home;
+        panel.editing = false;
+        dirtyPages = allPages;
+      }
     } else if (panel.screen == Screen::ModeSettings) {
       panel.editing = !panel.editing;
       dirtyPages |= settingsPromptPage | selectedSettingsPage(panel.field);
@@ -391,10 +399,10 @@ void drawHome(uint8_t row) {
       }
       break;
     case 6:
-      display.print(F("Click: settings"));
+      display.print(F("Turn: mode"));
       break;
     case 7:
-      display.print(F("Hold: global menu"));
+      display.print(F("Click: settings"));
       break;
     default:
       break;
@@ -468,38 +476,21 @@ void drawSettings(uint8_t row) {
   }
 }
 
-void drawMenu(uint8_t row) {
-  switch (row) {
-    case 0:
-      display.print(F("GLOBAL MENU"));
-      break;
-    case 2:
-      display.print(framePanel.reversed ? F("> Encoder: Reverse") : F("> Encoder: Normal"));
-      break;
-    case 6:
-      display.print(F("Click: toggle"));
-      break;
-    case 7:
-      display.print(F("Hold: home"));
-      break;
-    default:
-      break;
-  }
-}
-
 void updateDisplay(uint32_t now) {
   if (!displayReady) {
     if (now - lastDraw < 500) {
       return;
     }
     lastDraw = now;
+    i2cGuardBegin();  // free the bus if a display brown-out left it stuck, then start again
+    Wire.begin();
     displayReady = display.begin();
     if (!displayReady) {
       return;
     }
   }
 
-  const auto boot = display.updateBootScreen(F("TRIGGER ROUTER"));
+  const auto boot = display.updateBootScreen(F("TRIGGER ROUTER"), F(FW_VERSION), chipName());
   if (boot != PageOled::BootScreen::Complete) {
     if (boot == PageOled::BootScreen::Failed) {
       displayReady = false;
@@ -530,7 +521,6 @@ void updateDisplay(uint32_t now) {
   switch (framePanel.screen) {
     case Screen::Home: drawHome(displayPage); break;
     case Screen::ModeSettings: drawSettings(displayPage); break;
-    case Screen::Menu: drawMenu(displayPage); break;
   }
   if (display.sendPage()) {
     framePages &= ~_BV(displayPage);
@@ -543,6 +533,14 @@ void updateDisplay(uint32_t now) {
 }
 
 void setup() {
+  // Module setup first: with the button held at power-on its screen opens before anything else.
+  SetupOled setupScreen(display);
+  ms = moduleSetup(setupScreen);
+  if (ms & MS_PANEL) {
+    clockMask = _BV(PB3);
+    resetMask = _BV(PB5);
+  }
+
   pinMode(clockPin, INPUT);
   pinMode(resetPin, INPUT);
   pinMode(buttonPin, INPUT_PULLUP);
@@ -568,12 +566,12 @@ void setup() {
     TCCR1B = _BV(CS11);
   }
 
+  i2cGuardBegin();  // free a stuck display bus; every I2C call gives up after 25 ms
   Wire.begin();
-#ifdef WIRE_HAS_TIMEOUT
-  Wire.setWireTimeout(3000, true);
-#endif
   display.setTextColor(PageOled::White);
+  display.setTextSize(1);  // the setup screen may have left it larger
   display.setTextWrap(false);
+  display.setFlip(ms & MS_PANEL);
   displayReady = display.begin();
 }
 

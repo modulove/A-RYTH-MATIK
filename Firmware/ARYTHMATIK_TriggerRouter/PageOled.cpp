@@ -15,7 +15,8 @@ constexpr uint16_t bootHoldMs = 2000;
 }
 
 bool PageOled::begin() {
-  // SSD1306 128x64, internal charge pump and horizontal addressing.
+  // SSD1306 128x64, internal charge pump and horizontal addressing. Bytes 12 and 13 set the
+  // orientation: 0xA1 0xC8 normal, 0xA0 0xC0 turned by 180 degrees.
   static const uint8_t init[] PROGMEM = {
     0xAE, 0xD5, 0x80, 0xA8, 63, 0xD3, 0, 0x40, 0x8D, 0x14,
     0x20, 0, 0xA1, 0xC8, 0xDA, 0x12, 0x81, 0xCF, 0xD9, 0xF1,
@@ -25,7 +26,8 @@ bool PageOled::begin() {
   Wire.beginTransmission(address);
   Wire.write(command);
   for (uint8_t i = 0; i < sizeof init; ++i) {
-    Wire.write(pgm_read_byte(init + i));
+    const uint8_t byte = pgm_read_byte(init + i);
+    Wire.write(flipped && (i == 12 || i == 13) ? byte & 0xF0 : byte);  // 0xA1 -> 0xA0, 0xC8 -> 0xC0
   }
   if (Wire.endTransmission() != 0) {
     return false;
@@ -36,33 +38,30 @@ bool PageOled::begin() {
   return true;
 }
 
-PageOled::BootScreen PageOled::updateBootScreen(const __FlashStringHelper* firmwareName) {
+PageOled::BootScreen PageOled::updateBootScreen(const __FlashStringHelper* firmwareName,
+                                                 const __FlashStringHelper* version,
+                                                 const __FlashStringHelper* chip) {
   if (bootPage < PageCount) {
+    // The whole screen is drawn for every page; drawing outside the page is clipped.
     startPage(bootPage);
-    switch (bootPage) {
-      case 2:
-        setCursor(28, 16);
-        print(F("A-RYTH-MATIK"));
-        break;
-      case 3:
-        setCursor(22, 24);
-        print(firmwareName);
-        break;
-      case 5:
-        for (uint8_t step = 0; step < 6; ++step) {
-          const uint8_t x = 38 + 9 * step;
-          if (0b101001 & (1 << step)) {
-            fillRect(x, 40, 7, 7, White);
-          } else {
-            drawRect(x, 40, 7, 7, White);
-          }
-        }
-        break;
-      case 7:
-        setCursor(102, 56);
-        print(F("s0ca"));
-        break;
+    setCursor((Width - strlen_P(reinterpret_cast<PGM_P>(chip)) * 6) / 2, 4);
+    print(chip);
+    setCursor(28, 16);
+    print(F("A-RYTH-MATIK"));
+    setCursor((Width - strlen_P(reinterpret_cast<PGM_P>(firmwareName)) * 6) / 2, 24);
+    print(firmwareName);
+    for (uint8_t step = 0; step < 6; ++step) {
+      const uint8_t x = 38 + 9 * step;
+      if (0b101001 & (1 << step)) {
+        fillRect(x, 40, 7, 7, White);
+      } else {
+        drawRect(x, 40, 7, 7, White);
+      }
     }
+    setCursor(0, 56);
+    print(version);
+    setCursor(102, 56);
+    print(F("s0ca"));
     if (!sendPage()) {
       bootPage = PageCount + 1;
       return BootScreen::Failed;
@@ -160,4 +159,22 @@ void PageOled::writeFastHLine(int16_t x, int16_t y, int16_t w, uint16_t color) {
 
 void PageOled::writeFastVLine(int16_t x, int16_t y, int16_t h, uint16_t color) {
   writeFillRect(x, y, 1, h, color);
+}
+
+void SetupOled::display() {
+  for (uint8_t page = 0; page < PageOled::PageCount; ++page) {
+    oled.startPage(page);
+    for (uint8_t i = 0; i < count; ++i) {
+      const Op& op = ops[i];
+      if (op.text) {
+        oled.setCursor(op.x, op.y);
+        oled.setTextSize(op.w);
+        oled.setTextColor(op.color);
+        oled.print(op.string);
+      } else {
+        oled.fillRect(op.x, op.y, op.w, op.h, op.color);
+      }
+    }
+    oled.sendPage();
+  }
 }
