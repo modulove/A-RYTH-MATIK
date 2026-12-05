@@ -1,4 +1,17 @@
-#include <Arduino.h>
+/*
+ * Trigger Looper for the A-RYTH-MATIK (beta)
+ *
+ * Six-track trigger looper by Mathias (s0ca): https://github.com/s0ca/A-RYTH-MATIK_CFW
+ * (Trigger Looper v1.1.2). Brought to the A-RYTH-MATIK firmware collection:
+ * - one .hex for the Arduino Nano and LGT8F328P boards (LGT8F_Compat.h)
+ * - the module setup shared by all firmware: encoder direction and panel orientation
+ *   (ModuleSetup.h, hold the button at power-on)
+ * - the internal clock and the ratchets on Timer1 compares: exact to the microsecond
+ * - all outputs and LEDs switched together by port writes
+ * - pattern saves as one block, timed between two steps on the LGT8F328P
+ */
+#include "LGT8F_Compat.h"  // instead of <EEPROM.h>: Nano + LGT8F328P from one .hex
+#include "ModuleSetup.h"    // encoder direction and panel orientation, saved for the whole module
 #include <Encoder.h>
 #include <Wire.h>
 #include <avr/interrupt.h>
@@ -11,25 +24,24 @@
 #include "RatchetPlayback.h"
 #include "TriggerLooper.h"
 
-// Standard panel orientation, with the Modulove hardware test pinout.
-constexpr uint8_t clockPin = 13;
-constexpr uint8_t recordPin = 11;
-constexpr uint8_t buttonPin = 12;
-constexpr uint8_t clockLedPin = 4;
-constexpr uint8_t outputPins[] = {5, 6, 7, 8, 9, 10};
-constexpr uint8_t ledPins[] = {A0, A1, A2, 0, 1, A3};
-constexpr uint8_t clockMask = _BV(PB5);
-constexpr uint8_t recordMask = _BV(PB3);
+#define FW_VERSION "beta b1"
+
+// Pins, the same on the ATmega328P and the LGT8F328P. CLK = D13 (PB5) and RST = D11 (PB3), swapped
+// for an upside-down panel. OUT1-6 = D5 D6 D7 (PD5-7) D8 D9 D10 (PB0-2), their LEDs A0 A1 A2
+// (PC0-2) D0 D1 (PD0-1) A3 (PC3), the clock LED D4 (PD4), the button D12 (PB4).
 constexpr uint8_t buttonMask = _BV(PB4);
+constexpr uint8_t clockLedMask = _BV(PD4);
+uint8_t clockMask = _BV(PB5);
+uint8_t recordMask = _BV(PB3);
+uint8_t ms;  // module setup: MS_ENC, MS_PANEL (ModuleSetup.h)
 constexpr uint8_t clockLedTicks = 10;
-constexpr uint8_t timerTicksPerMs = 4;
 constexpr uint8_t debounceTicks = 5;
 constexpr uint16_t longPressTicks = 600;
 constexpr uint16_t clearTicks = 2000;
 constexpr uint8_t stepsPerPage = 16;
 
 enum class ClockMenu : uint8_t {
-  Patterns, Source, Tempo, Transport, EditTrack, UndoOverdub, ClearAll, EncoderDirection, Exit,
+  Patterns, Source, Tempo, Transport, EditTrack, UndoOverdub, ClearAll, Exit,
   EditTempo, EditSteps,
   RatchetHits, RatchetSpread, RatchetCurve, PatternSwitch, PatternCopy, PatternLengthA, PatternLengthB,
   PatternFill, PatternBack, EditLength, EditFill, LiveMute, Closed
@@ -38,7 +50,7 @@ constexpr uint8_t clockMenuItems = static_cast<uint8_t>(ClockMenu::Exit) + 1;
 constexpr uint8_t patternMenuItems =
     static_cast<uint8_t>(ClockMenu::PatternBack) - static_cast<uint8_t>(ClockMenu::PatternSwitch) + 1;
 
-Encoder encoder(3, 2);
+Encoder encoder(3, 2);  // clockwise counts up on a normal module; the module setup reverses it
 PageOled display;
 TriggerLooper looper;
 PatternStorage patternStorage;
@@ -50,8 +62,6 @@ RatchetGrid ratchetBanks[2];
 // The ISRs own timing and recording. The UI accesses the looper atomically.
 volatile bool displayDirty = true;
 volatile uint8_t dirtyBanks = 0;
-volatile bool encoderDirectionDirty = false;
-bool encoderReversed = false;
 uint8_t activeBank = 0;
 uint8_t patternLengths[2] = {TriggerLooper::DefaultLength, TriggerLooper::DefaultLength};
 bool switchQueued = false;
@@ -62,7 +72,8 @@ uint8_t fillEditTrack = 0;
 uint8_t mutedTracks = 0;
 uint8_t lastInputs;
 uint8_t activeOutputs = 0;
-uint8_t timerDivider = 0;
+uint32_t lastStepAt = 0;  // micros() of the last step
+uint32_t clockLeft = 0;   // internal clock: Timer1 ticks from OCR1B to the next step
 uint8_t clockLedRemaining = 0;
 uint8_t buttonDebounce = 0;
 uint16_t holdTicks = 0;
@@ -108,25 +119,67 @@ struct DisplayFrame {
   uint8_t fillTracks;
   uint8_t fillEditTrack;
   uint8_t mutedTracks;
-  bool encoderReversed;
   Ratchet ratchet;
 };
 DisplayFrame displayFrame;
 
+// All outputs and their LEDs change at the same moment: three port writes. Called from the
+// interrupts only (and from setup() before they run), so the read-modify-writes are safe.
 void setOutputs(uint8_t mask) {
-  const uint8_t changed = activeOutputs ^ mask;
-  if (!changed) {
+  if (mask == activeOutputs) {
     return;
   }
-  for (uint8_t i = 0; i < TriggerLooper::TrackCount; ++i) {
-    const uint8_t bit = uint8_t(1) << i;
-    if (changed & bit) {
-      const uint8_t level = (mask & bit) ? HIGH : LOW;
-      digitalWrite(outputPins[i], level);
-      digitalWrite(ledPins[i], level);
-    }
-  }
   activeOutputs = mask;
+  // Upside-down panel: its OUT1-3 are the board's OUT4-6 and the other way round.
+  const uint8_t board = (ms & MS_PANEL) ? uint8_t((mask << 3 | mask >> 3) & 0x3F) : mask;
+  PORTD = (PORTD & 0x1C) | uint8_t(board << 5) | ((board >> 3) & 0x03);  // OUT1-3, LED4-5
+  PORTB = (PORTB & 0xF8) | (board >> 3);                                 // OUT4-6
+  PORTC = (PORTC & 0xF0) | (board & 0x07) | ((board >> 2) & 0x08);       // LED1-3, LED6
+}
+
+void clockLed(bool on) {
+  if (on) {
+    PORTD |= clockLedMask;
+  } else {
+    PORTD &= ~clockLedMask;
+  }
+}
+
+// Ratchets and trigger ends: Timer1 compare A fires when the next output changes.
+void scheduleRatchets(uint32_t now) {
+  if (!playback.active()) {
+    TIMSK1 &= ~_BV(OCIE1A);
+    return;
+  }
+  int32_t wait = playback.nextDue() - (now - playback.startTime());
+  if (wait < 8) {
+    wait = 8;
+  } else if (wait > 16000) {
+    wait = 16000;  // Timer1 wraps after 32.8 ms: a later change is reached in parts
+  }
+  OCR1A = TCNT1 + uint16_t(wait) * 2;
+  TIFR1 = _BV(OCF1A);
+  TIMSK1 |= _BV(OCIE1A);
+}
+
+// Internal clock: each step is scheduled from the previous compare, so the tempo never drifts.
+// A step further away than Timer1's 32.8 ms wrap is reached in parts of at least 8 ms.
+void scheduleClockPart() {
+  const uint16_t part = clockLeft > 0xC000 ? 0x8000 : uint16_t(clockLeft);
+  OCR1B += part;
+  clockLeft -= part;
+}
+
+void startInternalClock() {
+  OCR1B = TCNT1;
+  clockLeft = internalClock.tempo.stepTicks;
+  scheduleClockPart();
+  TIFR1 = _BV(OCF1B);
+  TIMSK1 |= _BV(OCIE1B);
+}
+
+void stopInternalClock() {
+  TIMSK1 &= ~_BV(OCIE1B);
 }
 
 void preserveUndoSteps(uint8_t track, TriggerLooper::Steps steps) {
@@ -174,9 +227,13 @@ void advanceStep(uint32_t now) {
   if (previousTake && !looper.take) {
     preserveUndoSteps(looper.track, previousTake);
   }
+  // The step's triggers go out first, the ratchet timing is worked out after.
+  setOutputs(playback.start(now, mask));
   const uint32_t interval = useInternalClock ? internalClock.tempo.stepMicros : looper.clockPeriod();
-  setOutputs(playback.start(now, mask, looper.step, interval,
-                            ratchetBanks[activeBank], &ratchetBanks[alternateBank], activeFillTracks));
+  playback.plan(looper.step, interval, ratchetBanks[activeBank], &ratchetBanks[alternateBank],
+                activeFillTracks);
+  scheduleRatchets(now);
+  lastStepAt = now;
   if (previousPattern != pattern[looper.track]) {
     markBankDirty(activeBank);
   }
@@ -194,7 +251,7 @@ ISR(PCINT0_vect) {
     return;
   }
   if (!useInternalClock && (changed & clockMask)) {
-    digitalWrite(clockLedPin, (inputs & clockMask) ? HIGH : LOW);
+    clockLed(inputs & clockMask);
   }
   if (!rising) {
     return;
@@ -217,16 +274,20 @@ ISR(PCINT0_vect) {
 
 void toggleClockSource() {
   useInternalClock = !useInternalClock;
-  internalClock.reset();
+  stopInternalClock();
   looper.resetClockTiming();
   playback.reset();
   setOutputs(0);
 
   const bool startNow = transportRunning && useInternalClock && !looper.started;
   const bool clockLedOn = startNow || (transportRunning && !useInternalClock && (PINB & clockMask));
-  digitalWrite(clockLedPin, clockLedOn ? HIGH : LOW);
+  clockLed(clockLedOn);
   if (startNow) {
+    clockLedRemaining = clockLedTicks;
     advanceStep(micros());
+  }
+  if (transportRunning && useInternalClock) {
+    startInternalClock();  // a running loop goes on with the next step, one step from now
   }
 }
 
@@ -234,16 +295,17 @@ void toggleTransport() {
   transportRunning = !transportRunning;
   if (!transportRunning) {
     looper.rewind();
-    internalClock.reset();
+    stopInternalClock();
     clockLedRemaining = 0;
     playback.reset();
     fillQueued = false;
     activeFillTracks = 0;
     setOutputs(0);
-    digitalWrite(clockLedPin, LOW);
+    clockLed(false);
   } else if (useInternalClock) {
-    digitalWrite(clockLedPin, HIGH);
+    clockLed(true);
     advanceStep(micros());
+    startInternalClock();
   }
 }
 
@@ -454,9 +516,6 @@ void scanButton() {
         clearAllPatterns();
         clockMenu = ClockMenu::Closed;
       }
-    } else if (clockMenu == ClockMenu::EncoderDirection) {
-      encoderReversed = !encoderReversed;
-      encoderDirectionDirty = true;
     } else if (clockMenu == ClockMenu::Exit) {
       clockMenu = ClockMenu::Closed;
     } else if (holdTicks >= clearTicks) {
@@ -477,51 +536,82 @@ void scanButton() {
   }
 }
 
+// Ratchets and trigger ends, at their exact time (see scheduleRatchets()).
 ISR(TIMER1_COMPA_vect) {
-  if (++timerDivider == timerTicksPerMs) {
-    timerDivider = 0;
-    if (clockLedRemaining && --clockLedRemaining == 0 && useInternalClock) {
-      digitalWrite(clockLedPin, LOW);
-    }
-    if (transportRunning && useInternalClock && internalClock.tick()) {
-      digitalWrite(clockLedPin, HIGH);
-      advanceStep(micros());
-    }
-    scanButton();
+  const uint32_t now = micros() + 4;  // micros() counts in 4 us: never wake up just short of a change
+  setOutputs(playback.update(now));
+  scheduleRatchets(now);
+}
+
+// Internal clock steps (see startInternalClock()).
+ISR(TIMER1_COMPB_vect) {
+  if (!transportRunning || !useInternalClock) {
+    stopInternalClock();
+    return;
   }
-  if (playback.active()) {
-    setOutputs(playback.update(micros()));
+  if (clockLeft) {
+    scheduleClockPart();
+    return;
   }
+  clockLeft = internalClock.tempo.stepTicks;
+  scheduleClockPart();
+  clockLed(true);
+  advanceStep(micros());
+}
+
+// Every millisecond: the button and the clock LED.
+ISR(TIMER2_COMPA_vect) {
+  if (clockLedRemaining && --clockLedRemaining == 0 && useInternalClock) {
+    clockLed(false);
+  }
+  scanButton();
+}
+
+// On the LGT8F328P every EEPROM write stops the whole chip for about 46 ms (a flash page swap):
+// clock, triggers and inputs included. A save there waits until no trigger or ratchet plays and
+// the next step is at least 60 ms away, or the clock stands still; after 2 s it goes ahead. The
+// ATmega328P writes its EEPROM while the interrupts go on, so it saves at once.
+bool saveWindow() {
+  if (!IS_LGT) {
+    return true;
+  }
+  bool quiet;
+  uint32_t since;
+  uint32_t interval;
+  ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
+    quiet = !playback.active();
+    since = micros() - lastStepAt;
+    interval = !transportRunning ? 0 : useInternalClock ? internalClock.tempo.stepMicros : looper.clockPeriod();
+  }
+  if (interval == 0 || since > 2 * interval + 100000) {
+    return quiet;  // stopped, or no clock coming in
+  }
+  return quiet && since + 60000 <= interval;
 }
 
 void savePatternIfChanged() {
+  static bool waiting = false;
+  static uint16_t dirtyAt;
   if (!dirtyBanks) {
+    waiting = false;
     return;
   }
-  TriggerLooper::Pattern pattern;
-  RatchetGrid settings;
+  if (!waiting) {
+    waiting = true;
+    dirtyAt = millis();
+  }
+  if (!saveWindow() && uint16_t(millis() - dirtyAt) < 2000) {
+    return;
+  }
+  PatternStorage::Record record;
   uint8_t bank;
-  uint8_t length;
   ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
     bank = (dirtyBanks & 1) ? 0 : 1;
-    memcpy(pattern, noteBanks[bank], sizeof pattern);
-    settings = ratchetBanks[bank];
-    length = patternLengths[bank];
+    PatternStorage::fill(record, noteBanks[bank], ratchetBanks[bank], patternLengths[bank]);
     dirtyBanks &= ~(uint8_t(1) << bank);
   }
-  patternStorage.save(pattern, settings, bank, length);
-}
-
-void saveEncoderDirectionIfChanged() {
-  if (!encoderDirectionDirty) {
-    return;
-  }
-  bool reversed;
-  ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
-    reversed = encoderReversed;
-    encoderDirectionDirty = false;
-  }
-  PatternStorage::saveEncoderReversed(reversed);
+  patternStorage.save(record, bank);
+  waiting = false;  // another changed bank waits for its own moment
 }
 
 void updateEncoder() {
@@ -535,7 +625,7 @@ void updateEncoder() {
   uint8_t nextBpm = 0;
   ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
     if (looper.mode == TriggerLooper::Play) {
-      const long delta = encoderReversed ? -movementSinceRead : movementSinceRead;
+      const long delta = (ms & MS_ENC) ? -movementSinceRead : movementSinceRead;  // clockwise: up
       if (buttonDown) {
         if (clockMenu == ClockMenu::Closed && modeAtPress == TriggerLooper::Play) {
           clockMenu = delta < 0 ? ClockMenu::LiveMute : ClockMenu::Source;
@@ -771,9 +861,6 @@ void drawMenu(const DisplayFrame& frame) {
         display.print(bankLetter(frame.bank));
         display.print(F(" (2 s)"));
         break;
-      case ClockMenu::EncoderDirection:
-        display.print(frame.encoderReversed ? F(" Encoder Reverse") : F(" Encoder Normal"));
-        break;
       case ClockMenu::Exit:
         display.print(F(" Back"));
         break;
@@ -913,6 +1000,8 @@ void updateDisplay() {
       return;
     }
     lastDraw = now;
+    i2cGuardBegin();  // free the bus if a display brown-out left it stuck, then start again
+    Wire.begin();
     displayReady = display.begin();
     if (!displayReady) {
       return;
@@ -945,7 +1034,6 @@ void updateDisplay() {
       displayFrame.fillTracks = fillTracks;
       displayFrame.fillEditTrack = fillEditTrack;
       displayFrame.mutedTracks = mutedTracks;
-      displayFrame.encoderReversed = encoderReversed;
       const uint8_t visibleFill = gridPlaying ? activeFillTracks : 0;
       const uint8_t displayBank = activeBank ^ (visibleFill == TriggerLooper::AllTracks);
       memcpy(displayFrame.notes, noteBanks[displayBank], sizeof displayFrame.notes);
@@ -974,17 +1062,52 @@ void updateDisplay() {
   }
 }
 
+// Start screen: name, version and the detected chip, so a board swap can be checked at a glance.
+void drawStartScreen() {
+  for (uint8_t page = 0; page < PageOled::PageCount; ++page) {
+    display.startPage(page);
+    display.setTextSize(2);
+    display.setCursor(22, 6);
+    display.print(F("TRIGGER"));
+    display.setCursor(28, 25);
+    display.print(F("LOOPER"));
+    display.setTextSize(1);
+    display.setCursor(43, 45);
+    display.print(F(FW_VERSION));
+    display.setCursor(IS_LGT ? 37 : 34, 55);
+    display.print(chipName());
+    display.sendPage();
+  }
+}
+
 void setup() {
-  encoderReversed = PatternStorage::loadEncoderReversed();
-  pinMode(clockPin, INPUT);
-  pinMode(recordPin, INPUT);
-  pinMode(buttonPin, INPUT_PULLUP);
-  pinMode(clockLedPin, OUTPUT);
-  for (uint8_t track = 0; track < TriggerLooper::TrackCount; ++track) {
-    pinMode(outputPins[track], OUTPUT);
-    pinMode(ledPins[track], OUTPUT);
-    digitalWrite(outputPins[track], LOW);
-    digitalWrite(ledPins[track], LOW);
+  SetupOled setupScreen(display);
+  ms = moduleSetup(setupScreen);  // setup screen with the button held at power-on; first of all
+  if (ms & MS_PANEL) {            // upside down: CLK and RST swap
+    clockMask = _BV(PB3);
+    recordMask = _BV(PB5);
+  }
+
+  // Inputs: CLK and RST without pull-ups, the button with one. Outputs and LEDs low.
+  DDRB &= ~(_BV(PB3) | _BV(PB4) | _BV(PB5));
+  PORTB &= ~(_BV(PB3) | _BV(PB5));
+  PORTB |= _BV(PB4);
+  PORTB &= ~0x07;
+  PORTC &= ~0x0F;
+  PORTD &= ~(0xE0 | 0x03 | clockLedMask);
+  DDRB |= 0x07;
+  DDRC |= 0x0F;
+  DDRD |= 0xE0 | 0x03 | clockLedMask;
+
+  i2cGuardBegin();  // free a stuck display bus; every I2C call gives up after 25 ms
+  Wire.begin();
+  display.setTextColor(PageOled::White);
+  display.setTextWrap(false);
+  display.setFlip(ms & MS_PANEL);
+  displayReady = display.begin();
+  if (displayReady) {
+    drawStartScreen();
+    delay(1200);
   }
 
   for (uint8_t bank = 0; bank < 2; ++bank) {
@@ -996,31 +1119,26 @@ void setup() {
 
   ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
     lastInputs = PINB & (clockMask | recordMask);
-    digitalWrite(clockLedPin, (lastInputs & clockMask) ? HIGH : LOW);
+    clockLed(lastInputs & clockMask);
     PCIFR = _BV(PCIF0);
     PCMSK0 = clockMask | recordMask;
     PCICR |= _BV(PCIE0);
 
-    // Service ratchets every 250 us and keep the clock and debounce on 1 ms ticks.
+    // Timer1 runs free at 0.5 us per tick: compare A plays ratchets and trigger ends, compare B
+    // the internal clock. Timer2 interrupts every millisecond for the button and the clock LED.
     TCCR1A = 0;
-    TCCR1B = 0;
-    TCNT1 = 0;
-    OCR1A = F_CPU / 8 / (1000 * timerTicksPerMs) - 1;
-    TIFR1 = _BV(OCF1A);
-    TIMSK1 = _BV(OCIE1A);
-    TCCR1B = _BV(WGM12) | _BV(CS11);
+    TCCR1B = _BV(CS11);
+    TIMSK1 = 0;
+    TCCR2A = _BV(WGM21);
+    TCCR2B = _BV(CS22);
+    OCR2A = F_CPU / 64 / 1000 - 1;
+    TCNT2 = 0;
+    TIFR2 = _BV(OCF2A);
+    TIMSK2 = _BV(OCIE2A);
   }
-
-  Wire.begin();
-#ifdef WIRE_HAS_TIMEOUT
-  Wire.setWireTimeout(3000, true);
-#endif
-  display.setTextColor(PageOled::White);
-  display.setTextWrap(false);
 }
 
 void loop() {
-  saveEncoderDirectionIfChanged();
   savePatternIfChanged();
   updateEncoder();
   updateDisplay();

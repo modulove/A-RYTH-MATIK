@@ -108,7 +108,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        firmware: ["ARYTHMATIK_BeatSeq", "ARYTHMATIK_Cartograph", "ARYTHMATIK_Diptych", "ARYTHMATIK_Euclid-XOX", "ARYTHMATIK_Euclid-beta", "ARYTHMATIK_QuantumSequencer", "ARYTHMATIK_RedDots", "ARYTHMATIK_Rendezvous", "ARYTHMATIK_Zeitmaschine", "ARYTHMATIK_aColony", "ARYTHMATIK_xRoads"]
+        firmware: ["ARYTHMATIK_BeatSeq", "ARYTHMATIK_Cartograph", "ARYTHMATIK_Diptych", "ARYTHMATIK_Euclid-XOX", "ARYTHMATIK_Euclid-beta", "ARYTHMATIK_QuantumSequencer", "ARYTHMATIK_RedDots", "ARYTHMATIK_Rendezvous", "ARYTHMATIK_TriggerLooper", "ARYTHMATIK_Zeitmaschine", "ARYTHMATIK_aColony", "ARYTHMATIK_xRoads"]
         board: ["arduino:avr:nano", "arduino:avr:nano:cpu=atmega328old"]
         include:
           - board: arduino:avr:nano

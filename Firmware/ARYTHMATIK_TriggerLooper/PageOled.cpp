@@ -14,7 +14,8 @@ constexpr uint32_t fastBusRate = 400000UL;
 }
 
 bool PageOled::begin() {
-  // SSD1306 128x64, internal charge pump and horizontal addressing.
+  // SSD1306 128x64, internal charge pump and horizontal addressing. Bytes 12 and 13 set the
+  // orientation: 0xA1 0xC8 normal, 0xA0 0xC0 turned by 180 degrees.
   static const uint8_t init[] PROGMEM = {
     0xAE, 0xD5, 0x80, 0xA8, 63, 0xD3, 0, 0x40, 0x8D, 0x14,
     0x20, 0, 0xA1, 0xC8, 0xDA, 0x12, 0x81, 0xCF, 0xD9, 0xF1,
@@ -24,7 +25,8 @@ bool PageOled::begin() {
   Wire.beginTransmission(address);
   Wire.write(command);
   for (uint8_t i = 0; i < sizeof init; ++i) {
-    Wire.write(pgm_read_byte(init + i));
+    const uint8_t byte = pgm_read_byte(init + i);
+    Wire.write(flipped && (i == 12 || i == 13) ? byte & 0xF0 : byte);  // 0xA1 -> 0xA0, 0xC8 -> 0xC0
   }
   if (Wire.endTransmission() != 0) {
     return false;
@@ -114,4 +116,22 @@ void PageOled::writeFastHLine(int16_t x, int16_t y, int16_t w, uint16_t color) {
 
 void PageOled::writeFastVLine(int16_t x, int16_t y, int16_t h, uint16_t color) {
   writeFillRect(x, y, 1, h, color);
+}
+
+void SetupOled::display() {
+  for (uint8_t page = 0; page < PageOled::PageCount; ++page) {
+    oled.startPage(page);
+    for (uint8_t i = 0; i < count; ++i) {
+      const Op& op = ops[i];
+      if (op.text) {
+        oled.setCursor(op.x, op.y);
+        oled.setTextSize(op.w);
+        oled.setTextColor(op.color);
+        oled.print(op.string);
+      } else {
+        oled.fillRect(op.x, op.y, op.w, op.h, op.color);
+      }
+    }
+    oled.sendPage();
+  }
 }
