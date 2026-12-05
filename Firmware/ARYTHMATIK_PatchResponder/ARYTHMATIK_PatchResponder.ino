@@ -1,3 +1,11 @@
+// Patch Responder for the A-RYTH-MATIK, by Mathias (s0ca):
+// https://github.com/s0ca/A-RYTH-MATIK_CFW (Patch Responder V1).
+// Beta for the Modulove beta page: one .hex for Arduino Nano and LGT8F328P boards
+// (LGT8F_Compat.h), the module setup (ModuleSetup.h: upside-down panel), the display bus guard.
+
+#include "LGT8F_Compat.h"  // first: chip detection, EEPROM, I2C guard
+#include "ModuleSetup.h"
+
 #include <Adafruit_SSD1306.h>
 #include <Arduino.h>
 #include <Wire.h>
@@ -6,15 +14,19 @@
 
 #include "PatchResponder.h"
 
+#define FW_VERSION "beta b1"
+
 constexpr uint8_t clockPin = 13;
 constexpr uint8_t returnPin = 11;
 constexpr uint8_t buttonPin = 12;
 constexpr uint8_t clockLedPin = 4;
 constexpr uint8_t outputPins[] = {5, 6, 7, 8, 9, 10};
 constexpr uint8_t ledPins[] = {A0, A1, A2, 0, 1, A3};
-constexpr uint8_t clockMask = _BV(PB5);
-constexpr uint8_t returnMask = _BV(PB3);
-constexpr uint8_t inputMask = clockMask | returnMask;
+constexpr uint8_t inputMask = _BV(PB5) | _BV(PB3);
+// CLK and RST swap on an upside-down panel (module setup)
+uint8_t clockMask = _BV(PB5);
+uint8_t returnMask = _BV(PB3);
+uint8_t ms = 0;  // module setup: MS_PANEL (ModuleSetup.h)
 constexpr uint16_t serviceTicks = F_CPU / 8 / 4000;
 constexpr uint8_t oledAddress = 0x3c;
 constexpr uint8_t debounceMs = 20;
@@ -45,8 +57,9 @@ void driveOutputs() {
     const uint8_t mask = _BV(index);
     if (changed & mask) {
       const uint8_t level = (desired & mask) ? HIGH : LOW;
-      digitalWrite(outputPins[index], level);
-      digitalWrite(ledPins[index], level);
+      const uint8_t board = msOut(index, ms);  // OUT1-3 and OUT4-6 swap upside down
+      digitalWrite(outputPins[board], level);
+      digitalWrite(ledPins[board], level);
     }
   }
   drivenOutputs = desired;
@@ -111,7 +124,12 @@ void showBootScreen() {
   }
   display.setCursor(102, 56);
   display.print(F("s0ca"));
-  display.display();
+  display.setCursor(0, 56);
+  display.print(F(FW_VERSION));
+  const __FlashStringHelper* chip = chipName();
+  display.setCursor((display.width() - strlen_P(reinterpret_cast<PGM_P>(chip)) * 6) / 2, 4);
+  display.print(chip);
+  i2cGuardShow(display);
   bootShownAt = millis();
   bootScreenActive = true;
 }
@@ -200,10 +218,19 @@ void updateDisplay(uint32_t now) {
   } else {
     drawRunScreen(state, step);
   }
-  display.display();
+  if (!i2cGuardShow(display)) {
+    drawnStep = 0xff;  // not shown (display bus fault): draw again
+  }
 }
 
 void setup() {
+  // Module setup first: with the button held at power-on its screen opens before anything else.
+  ms = moduleSetup(display);
+  if (ms & MS_PANEL) {
+    clockMask = _BV(PB3);
+    returnMask = _BV(PB5);
+  }
+
   pinMode(clockPin, INPUT);
   pinMode(returnPin, INPUT);
   pinMode(buttonPin, INPUT_PULLUP);
@@ -231,14 +258,13 @@ void setup() {
     TCCR1B = _BV(WGM12) | _BV(CS11);
   }
 
+  i2cGuardBegin();  // free a stuck display bus; every I2C call gives up after 25 ms
   Wire.begin();
-#ifdef WIRE_HAS_TIMEOUT
-  Wire.setWireTimeout(3000, true);
-#endif
   Wire.beginTransmission(oledAddress);
   displayReady = Wire.endTransmission() == 0 &&
                  display.begin(SSD1306_SWITCHCAPVCC, oledAddress, false, false);
   if (displayReady) {
+    display.setRotation(ms & MS_PANEL ? 2 : 0);
     display.setTextColor(SSD1306_WHITE);
     display.setTextWrap(false);
     showBootScreen();
