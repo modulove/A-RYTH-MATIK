@@ -15,10 +15,11 @@ A-RYTH-MATIK firmware share:
 - **Timing:** the internal clock and the ratchets run on hardware timer compares: every step and
   every ratchet hit at its exact time, and all six outputs switch at the same moment.
 
-> **Beta b2.** The start screen shows `TRIGGER LOOPER`, `beta b2` and the detected chip for two
-> seconds; the looper already runs behind it. New in b2 (from v1.1.4): the [RST mode](#rst-in-playback)
-> (fill, reset or A/B switch), a selection bar in the menu, hints on the bottom line and step marks
-> on the grid.
+> **Beta b3.** The start screen shows `TRIGGER LOOPER`, `beta b3` and the detected chip for two
+> seconds; the looper already runs behind it. New in b3: the track numbers use a small font, so
+> they no longer touch in the grid, and a small `INT` label keeps the tempo apart from the step
+> counter in the top line. New in b2 (from v1.1.4): the [RST mode](#rst-in-playback) (fill, reset
+> or A/B switch), a selection bar in the menu, hints on the bottom line and step marks on the grid.
 
 Patterns A and B have independent lengths of 1-32 steps. Both start with 16 steps, one bar in 4/4
 at four steps per beat.

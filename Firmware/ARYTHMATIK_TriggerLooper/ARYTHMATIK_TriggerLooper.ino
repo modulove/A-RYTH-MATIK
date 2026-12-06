@@ -24,7 +24,7 @@
 #include "RatchetPlayback.h"
 #include "TriggerLooper.h"
 
-#define FW_VERSION "beta b2"
+#define FW_VERSION "beta b3"
 
 // Pins, the same on the ATmega328P and the LGT8F328P. CLK = D13 (PB5) and RST = D11 (PB3), swapped
 // for an upside-down panel. OUT1-6 = D5 D6 D7 (PD5-7) D8 D9 D10 (PB0-2), their LEDs A0 A1 A2
@@ -922,6 +922,26 @@ void drawMenu(const DisplayFrame& frame) {
   }
 }
 
+// 5 px high glyphs for the track numbers 1-6 (the 5x7 font's digits would touch in the 7-px rows
+// of the grid) and the small INT label in front of the tempo. Five rows of 4 bits each, top row
+// first, bit 3 = left column; all are 3 px wide except N (4 px).
+enum TinyGlyph : uint8_t { TinyI = 6, TinyN, TinyT };
+const uint8_t tinyGlyphs[][5] PROGMEM = {
+  {4, 12, 4, 4, 14}, {14, 2, 14, 8, 14}, {14, 2, 14, 2, 14}, {10, 10, 14, 2, 2},
+  {14, 8, 14, 2, 14}, {14, 8, 14, 10, 14}, {14, 4, 4, 4, 14}, {9, 13, 11, 9, 9}, {14, 4, 4, 4, 4},
+};
+
+void drawTiny(uint8_t x, uint8_t y, uint8_t glyph, uint16_t color) {
+  for (uint8_t row = 0; row < 5; ++row) {
+    const uint8_t bits = pgm_read_byte(&tinyGlyphs[glyph][row]);
+    for (uint8_t col = 0; col < 4; ++col) {
+      if (bits & (8 >> col)) {
+        display.drawPixel(x + col, y + row, color);
+      }
+    }
+  }
+}
+
 void drawLoopHeader(const DisplayFrame& frame, bool editingSteps) {
   const TriggerLooper& view = frame.looper;
   display.setCursor(0, 1);
@@ -976,8 +996,11 @@ void drawLoopHeader(const DisplayFrame& frame, bool editingSteps) {
     display.print('x');
     display.print(frame.ratchet.hits);
   } else if (frame.internal) {
-    display.setCursor(86, 1);
-    display.print(F("INT "));
+    // Small INT label, bottom-aligned with the text: keeps the tempo apart from the step counter
+    drawTiny(96, 3, TinyI, PageOled::White);
+    drawTiny(100, 3, TinyN, PageOled::White);
+    drawTiny(105, 3, TinyT, PageOled::White);
+    display.setCursor(110, 1);
     display.print(frame.bpm);
   } else {
     display.setCursor(110, 1);
@@ -1072,14 +1095,9 @@ void drawDisplayPage(const DisplayFrame& frame) {
     }
     const bool muted = frame.mutedTracks & (uint8_t(1) << track);
     if (muted) {
-      display.fillRect(6, y, 6, rowHeight, PageOled::White);
-      display.setTextColor(0);
+      display.fillRect(6, y, 5, 7, PageOled::White);
     }
-    display.setCursor(6, y);
-    display.print(track + 1);
-    if (muted) {
-      display.setTextColor(PageOled::White);
-    }
+    drawTiny(7, y + 1, track, muted ? 0 : PageOled::White);
     for (uint8_t step = firstStep; step < lastStep && step < frame.patternLength; ++step) {
       const uint8_t x = gridX + (step - firstStep) * cellWidth;
       const TriggerLooper::Steps bit = TriggerLooper::stepBit(step);
