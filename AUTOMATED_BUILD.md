@@ -82,7 +82,7 @@ The system creates:
 - `FIRMWARE.nano.hex` - Arduino Nano
 - `FIRMWARE.nanoOldBootloader.hex` - Arduino Nano (Old Bootloader)
 
-Two files per firmware and per beta: 11 firmware and 15 betas = **52 .hex files** per release.
+Two files per firmware and per beta: 11 firmware and 16 betas = **54 .hex files** per release.
 
 There are no `reversed` files: every firmware sets the encoder direction and an upside-down
 panel in the module setup (hold the encoder button while switching the module on). Releases up
