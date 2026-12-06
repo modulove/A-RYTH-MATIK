@@ -6,7 +6,7 @@ testing. Every release builds it too, for the [beta page](https://dl.modulove.io
 flash it from there.
 
 Trigger Looper is by **Mathias (s0ca)**: [s0ca/A-RYTH-MATIK_CFW](https://github.com/s0ca/A-RYTH-MATIK_CFW)
-(Trigger Looper v1.1.2), with a user manual in English and French. This version adds what all
+(Trigger Looper v1.1.4), with a user manual in English and French. This version adds what all
 A-RYTH-MATIK firmware share:
 
 - **LGT8F328P boards:** one `.hex` runs on the Arduino Nano and on LGT8F328P boards.
@@ -15,7 +15,10 @@ A-RYTH-MATIK firmware share:
 - **Timing:** the internal clock and the ratchets run on hardware timer compares: every step and
   every ratchet hit at its exact time, and all six outputs switch at the same moment.
 
-> **Beta b1.** The start screen shows `TRIGGER LOOPER`, `beta b1` and the detected chip.
+> **Beta b2.** The start screen shows `TRIGGER LOOPER`, `beta b2` and the detected chip for two
+> seconds; the looper already runs behind it. New in b2 (from v1.1.4): the [RST mode](#rst-in-playback)
+> (fill, reset or A/B switch), a selection bar in the menu, hints on the bottom line and step marks
+> on the grid.
 
 Patterns A and B have independent lengths of 1-32 steps. Both start with 16 steps, one bar in 4/4
 at four steps per beat.
@@ -26,7 +29,7 @@ at four steps per beat.
 |---|---|
 | `OUT 1` to `OUT 6` | Trigger inputs of six voices, envelopes or other destinations. One output per track. |
 | `CLK` | External clock in `EXT` mode. Each rising edge advances one step. |
-| `RST` | 0-5 V triggers to record hits during a take, or to start a fill during playback. |
+| `RST` | 0-5 V triggers to record hits during a take, or during playback the action of the [RST mode](#rst-in-playback). |
 
 1. Connect `OUT 1` to a kick's trigger input. At power-up the module waits for an external clock
    on pattern A.
@@ -35,7 +38,8 @@ at four steps per beat.
 3. Select track 1, click to arm it and wait for `REC`. Tap four hits, one per beat. The loop
    plays them back from the next step 1.
 
-The menu also has **Tempo** (40 to 240 BPM), **Stop** and **Start**. Stop silences the outputs
+The menu also has **Tempo** (40 to 240 BPM), **RST** (see [RST in playback](#rst-in-playback)),
+**Stop** and **Start**. A bar marks the selected menu row. Stop silences the outputs
 and rewinds the playhead. Start plays step 1 at once in `INT`, or on the next `CLK` edge in `EXT`.
 The clock LED follows the active source. In `INT`, `CLK` is ignored.
 
@@ -43,12 +47,16 @@ The clock LED follows the active source. In `INT`, `CLK` is ignored.
 
 | Gesture on the main screen | Action |
 |---|---|
-| Turn | Select a track. The `>` arrow marks it. |
+| Turn | Select a track. A bar left of the track number marks it. |
 | Click | Arm a one-loop take. |
 | Hold about one second, release | Arm a continuous overdub. The same gesture during the overdub ends the take. |
 | Hold at least two seconds during playback, release | Clear the selected track. |
 | Hold and turn counterclockwise, release | Open `MUTE`. |
 | Hold and turn clockwise, release | Open the menu. |
+
+The bottom line shows the gestures that work at the moment: `<Mute`, `Hold+turn` and `Menu>` in
+`PLAY`, and what a tap or a hold does while armed, recording or in `MUTE`. Short marks above and
+below the grid show the current step.
 
 If the encoder turns the wrong way, set its direction in the [module setup](#settings).
 
@@ -106,7 +114,7 @@ screen and reset at power-up.
   step 1 of the whole loop, at once while stopped or before the first clock edge.
 - **Variation.** Select **Copy A>B** or **Copy B>A**, hold about one second and release. The copy
   replaces the length, all six tracks and the ratchets of the other pattern.
-- **Fill.** In `PLAY`, a trigger on `RST` queues a fill for the next step 1. With all six tracks
+- **Fill.** With **RST** set to **Fill**, a trigger on `RST` in `PLAY` queues a fill for the next step 1. With all six tracks
   selected, the other pattern plays for its full length, then the main pattern restarts at step 1.
   The display shows `FILL+` while queued and `FILL` while playing. A fill needs at least one note
   within the other pattern's length on a selected track. Triggers during the fill are ignored.
@@ -118,9 +126,24 @@ screen and reset at power-up.
 
 During a take, `RST` records hits. Arming a take cancels a queued fill or pattern switch.
 
+### RST in playback
+
+In the menu, click **RST** to choose what a trigger on `RST` does in `PLAY`:
+
+- **Fill** (the setting at power-up): queues a fill for the next step 1, see above.
+- **Reset:** plays step 1 of the main pattern on the next clock step. In `EXT`, `RST` and `CLK`
+  together play step 1 on that edge. Reset ends a running fill and cancels a queued fill or
+  pattern switch. The display shows `RST+` until it takes effect.
+- **A/B:** switches to the other pattern at the next step 1 of the whole loop. Several triggers
+  before then queue one switch. While the step or ratchet editor is open, `RST` does not switch,
+  so the edits stay on the selected pattern.
+
+During `REC` or `DUB`, `RST` records hits in all three modes. A hit together with the clock edge
+that starts an armed take lands on step 1. The RST mode is not saved: the module starts in **Fill**.
+
 ### A/B test patch
 
-Clock `INT` at 120 BPM, 16 steps for both patterns. `OUT 1` to a kick, `OUT 2` to a snare or clap,
+Clock `INT` at 120 BPM, **RST** on **Fill**, 16 steps for both patterns. `OUT 1` to a kick, `OUT 2` to a snare or clap,
 `OUT 3` to a closed hi-hat, a manual trigger source to `RST`. Program A, copy A to B and edit B:
 
 | Voice | Pattern A | Variation B |
