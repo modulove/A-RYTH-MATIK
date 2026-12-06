@@ -41,7 +41,7 @@
 //#define ENCODER_REVERSED
 //#define ROTATE_PANEL
 
-// The CI builds the reversed .hex with -DENCODER_REVERSED (REVERSE_ENCODER is accepted too).
+// REVERSE_ENCODER is accepted as another name for ENCODER_REVERSED.
 #if defined(REVERSE_ENCODER) && !defined(ENCODER_REVERSED)
 #define ENCODER_REVERSED
 #endif

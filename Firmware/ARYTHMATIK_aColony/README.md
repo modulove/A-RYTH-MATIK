@@ -165,8 +165,8 @@ LGT8F328P board (the pauses mentioned above), and whether the controls feel righ
 
 The easiest way is the [A-RYTH-MATIK firmware uploader](https://dl.modulove.io/arythmatik/) in
 Chrome. The same file runs on an Arduino Nano and on LGT8F328P Nano boards; on an LGT8F328P
-board leave "Use new bootloader" unchecked. Each release also has a `reversed` file for modules
-whose encoder turns the wrong way round (or use the module setup).
+board leave "Use new bootloader" unchecked. If the encoder turns the wrong way round, set
+its direction in the module setup.
 
 Building it yourself (Arduino IDE or arduino-cli):
 

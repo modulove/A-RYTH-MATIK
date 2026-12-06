@@ -92,8 +92,7 @@ reads, so the module keeps it when another firmware is flashed.
 
 The easiest way is the [A-RYTH-MATIK firmware uploader](https://dl.modulove.io/arythmatik/) in
 Chrome. It finds the board (Arduino Nano or LGT8F328P) by itself, and the same file runs on both.
-The encoder direction and an upside-down panel are set in the module setup; the `reversed` file
-of each release is only the start value for a module without a saved setup.
+The encoder direction and an upside-down panel are set in the module setup.
 
 Building it yourself (Arduino IDE or arduino-cli):
 

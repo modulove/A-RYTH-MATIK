@@ -47,7 +47,7 @@
 // Both flags only give the start values until a module setup is saved (ModuleSetup.h: hold the
 // button while switching on).
 
-// The CI builds the reversed .hex with -DENCODER_REVERSED (REVERSE_ENCODER is accepted too).
+// REVERSE_ENCODER is accepted as another name for ENCODER_REVERSED.
 #if defined(REVERSE_ENCODER) && !defined(ENCODER_REVERSED)
 #define ENCODER_REVERSED
 #endif
