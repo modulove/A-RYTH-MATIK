@@ -69,9 +69,10 @@ release as well, so the website takes their `.hex` files from the release like t
 
 - **ARYTHMATIK_BeatSeq**, **ARYTHMATIK_Cartograph**, **ARYTHMATIK_Collision**,
   **ARYTHMATIK_Diptych**, **ARYTHMATIK_Euclid-XOX**, **ARYTHMATIK_Euclid-beta**,
-  **ARYTHMATIK_PatchResponder**, **ARYTHMATIK_QuantumSequencer**, **ARYTHMATIK_RedDots**,
-  **ARYTHMATIK_Rendezvous**, **ARYTHMATIK_TriggerLooper**, **ARYTHMATIK_TriggerRouter**,
-  **ARYTHMATIK_Zeitmaschine**, **ARYTHMATIK_aColony**, **ARYTHMATIK_xRoads**
+  **ARYTHMATIK_PatchResponder**, **ARYTHMATIK_Patchwork**, **ARYTHMATIK_QuantumSequencer**,
+  **ARYTHMATIK_RedDots**, **ARYTHMATIK_Rendezvous**, **ARYTHMATIK_TriggerLooper**,
+  **ARYTHMATIK_TriggerRouter**, **ARYTHMATIK_Zeitmaschine**, **ARYTHMATIK_aColony**,
+  **ARYTHMATIK_xRoads**
 
 The firmware page only shows the released firmware; the beta page links the betas' files.
 

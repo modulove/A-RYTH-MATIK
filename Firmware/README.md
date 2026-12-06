@@ -41,6 +41,7 @@ For testing: the beta page has them, and every release builds them.
 | [Trigger Router](ARYTHMATIK_TriggerRouter) | Routes the hits at `CLK` to the six outputs in five modes. By s0ca. |
 | [Collision](ARYTHMATIK_Collision) | Two rhythms in: where they meet and where they don't, each on its own outputs. By s0ca. |
 | [Patch Responder](ARYTHMATIK_PatchResponder) | A four-step call and response with other modules. By s0ca. |
+| [Patchwork](ARYTHMATIK_Patchwork) | Trigger and gate sequencer: 8-page step grid, Euclidean, random, clock divider. A port of Johannes Strüber's dots. |
 
 ## Shared files
 
