@@ -107,9 +107,7 @@ jobs:
           for b in "arduino:avr:nano nano" "arduino:avr:nano:cpu=atmega328old nanoOldBootloader"; do
             set -- $b
             arduino-cli compile -v -b "$1" $SIZE_LIMIT --build-property "build.extra_flags=$FLAGS" "$FIRMWARE" -e --output-dir="./build/$2"
-            arduino-cli compile -v -b "$1" $SIZE_LIMIT --build-property "build.extra_flags=$FLAGS -DENCODER_REVERSED" "$FIRMWARE" -e --output-dir="./build_reversed/$2"
             cp "./build/$2/$FIRMWARE.ino.hex" "./release/$FIRMWARE.$2.hex"
-            cp "./build_reversed/$2/$FIRMWARE.ino.hex" "./release/$FIRMWARE.$2.reversed.hex"
           done
 
       - name: Upload release artifacts
@@ -121,7 +119,6 @@ jobs:
 
   # The betas of the beta page (dl.modulove.io/arythmatik/beta/). They are built and attached to
   # every release too, so the website takes their .hex files from the release like the others.
-  # They set the encoder direction in the module setup, so there is no reversed build.
   build_beta:
     runs-on: ubuntu-latest
     timeout-minutes: 20

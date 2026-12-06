@@ -114,8 +114,8 @@ OUT1-3 swapped with OUT4-6). It is saved for the whole module and used by all fi
 
 The easiest way is the [A-RYTH-MATIK firmware uploader](https://dl.modulove.io/arythmatik/) in
 Chrome. The same file runs on an Arduino Nano and on LGT8F328P Nano boards; on an LGT8F328P
-board leave "Use new bootloader" unchecked. Each release also has a `reversed` file for modules
-whose encoder turns the wrong way round (the module setup does the same without it).
+board leave "Use new bootloader" unchecked. If the encoder turns the wrong way round, set
+its direction in the module setup.
 
 Building it yourself (Arduino IDE or arduino-cli):
 

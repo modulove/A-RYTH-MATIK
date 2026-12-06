@@ -336,7 +336,7 @@ STITCH exposes a compact serial protocol for automation, testing, and preset man
 
 The easiest way is the [A-RYTH-MATIK firmware uploader](https://dl.modulove.io/arythmatik/#stitch-sequencer) in Chrome. It finds the board (Arduino Nano or LGT8F328P) by itself, and the same file runs on both.
 
-The encoder direction and an upside-down panel are set in the [module setup](#module-setup) (secret menu items `ENC` and `ROT`); the `reversed` file of each release is only the start value for a module without a saved setup.
+The encoder direction and an upside-down panel are set in the [module setup](#module-setup) (secret menu items `ENC` and `ROT`).
 
 Building it yourself (Arduino IDE or arduino-cli):
 - Board "Arduino Nano"; for LGT8F328P boards choose the processor "ATmega328P (Old Bootloader)".

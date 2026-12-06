@@ -209,8 +209,7 @@ it to slot 11 if you like.
 The easiest way is the [A-RYTH-MATIK firmware uploader](https://dl.modulove.io/arythmatik/) in
 Chrome. The same file runs on an Arduino Nano and on LGT8F328P Nano boards; on an LGT8F328P
 board leave "Use new bootloader" unchecked. If the encoder turns the wrong way round or the module
-is built for the turned panel, set it in the [module setup](#module-setup); you don't need the
-`reversed` file any more.
+is built for the turned panel, set it in the [module setup](#module-setup).
 
 Building it yourself (Arduino IDE or arduino-cli):
 

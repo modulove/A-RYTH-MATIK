@@ -8,10 +8,9 @@ When you push a git tag (e.g., `v1.0.0`), the system automatically:
 
 1. ✅ Compiles all firmware variants
 2. ✅ Builds for multiple Arduino boards
-3. ✅ Creates standard and reversed encoder versions
-4. ✅ Generates a GitHub Release with all .hex files
-5. ✅ Triggers deployment on modulove.github.io
-6. ✅ Makes firmware available for web-based flashing
+3. ✅ Generates a GitHub Release with all .hex files
+4. ✅ Triggers deployment on modulove.github.io
+5. ✅ Makes firmware available for web-based flashing
 
 ## Creating a Release
 
@@ -74,9 +73,7 @@ release as well, so the website takes their `.hex` files from the release like t
   **ARYTHMATIK_Rendezvous**, **ARYTHMATIK_TriggerLooper**, **ARYTHMATIK_TriggerRouter**,
   **ARYTHMATIK_Zeitmaschine**, **ARYTHMATIK_aColony**, **ARYTHMATIK_xRoads**
 
-They set the encoder direction in the module setup, so they have no reversed files: two files per
-beta (`FIRMWARE.nano.hex`, `FIRMWARE.nanoOldBootloader.hex`). The firmware page only shows the
-released firmware; the beta page links the betas' files.
+The firmware page only shows the released firmware; the beta page links the betas' files.
 
 The system creates:
 
@@ -84,12 +81,11 @@ The system creates:
 - `FIRMWARE.nano.hex` - Arduino Nano
 - `FIRMWARE.nanoOldBootloader.hex` - Arduino Nano (Old Bootloader)
 
-### Encoder Direction Variants
-- `FIRMWARE.nano.reversed.hex` - Arduino Nano (Reversed Encoder)
-- `FIRMWARE.nanoOldBootloader.reversed.hex` - Arduino Nano Old Bootloader (Reversed Encoder)
+Two files per firmware and per beta: 11 firmware and 15 betas = **52 .hex files** per release.
 
-**Total**: 4 files per firmware × 11 firmware = **44 .hex files**, plus 2 per beta × 15 betas =
-**30 .hex files**: 74 per release
+There are no `reversed` files: every firmware sets the encoder direction and an upside-down
+panel in the module setup (hold the encoder button while switching the module on). Releases up
+to v1.2.4 also had `FIRMWARE.nano.reversed.hex` and `FIRMWARE.nanoOldBootloader.reversed.hex`.
 
 ## Dependencies
 
@@ -123,11 +119,6 @@ It leaves out the Adafruit SSD1306 library's splash logos (~1.2 KB of flash that
 shows). It only works as a compiler flag, because it has to reach the library's own source.
 Building in the Arduino IDE without it still works, but the program is ~1.2 KB bigger: on an
 LGT8F328P board use the release files or make sure the build stays below 29,696 bytes.
-
-Reversed encoder builds add:
-```
--DENCODER_REVERSED
-```
 
 ### LGT8F328P boards
 
