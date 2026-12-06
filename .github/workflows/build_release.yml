@@ -1,7 +1,8 @@
 name: Build and Release Firmware
 
 on:
-  # Allows you to run this workflow manually from the Actions tab
+  # Allows you to run this workflow manually from the Actions tab. A manual run builds everything
+  # and checks the site deploy token, without a release and without deploying the site.
   workflow_dispatch:
   # Workflow executes on semantic version tag
   push:
@@ -11,44 +12,23 @@ on:
   # to the workflow run as artifacts
   pull_request:
 
+# Read-only by default; only the release job writes (it creates the release).
 permissions:
-  contents: write
+  contents: read
+
+# A new push to a pull request cancels its run still in progress. Release runs are never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  build_arythmatik:
+  # Checks that do not depend on the firmware: run once, not in every build job.
+  checks:
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        firmware: ["ARYTHMATIK_Buds", "ARYTHMATIK_Euclid", "ARYTHMATIK_Gate-seq", "ARYTHMATIK_Labor", "ARYTHMATIK_Ping", "ARYTHMATIK_Stitch", "ARYTHMATIK_DEBUG", "ARYTHMATIK_Cat", "ARYTHMATIK_Fungi", "ARYTHMATIK_Kiss", "ARYTHMATIK_Walz"]
-        board: ["arduino:avr:nano", "arduino:avr:nano:cpu=atmega328old"]
-        include:
-          - board: arduino:avr:nano
-            boardpath: nano
-          - board: arduino:avr:nano:cpu=atmega328old
-            boardpath: nanoOldBootloader
-
+    timeout-minutes: 10
     steps:
       - name: Clone repo
-        uses: actions/checkout@v4
-        with:
-          submodules: recursive
-
-      - name: Setup Arduino CLI
-        uses: arduino/setup-arduino-cli@v1.1.1
-
-      - name: Install Arduino platform and libraries
-        run: |
-          arduino-cli core update-index
-          arduino-cli core install arduino:avr
-          arduino-cli config init
-          arduino-cli config set library.enable_unsafe_install true
-          arduino-cli lib install --git-url https://github.com/pololu/fastgpio-arduino.git
-          arduino-cli lib install "Adafruit GFX Library"
-          arduino-cli lib install "Adafruit SSD1306"
-          arduino-cli lib install Encoder
-          arduino-cli lib install EncoderButton
-          arduino-cli lib install FastLED
-          arduino-cli lib install U8g2
+        uses: actions/checkout@v7
 
       - name: Check LGT8F_Compat.h copies are identical
         working-directory: ./Firmware
@@ -80,8 +60,41 @@ jobs:
             cmp /tmp/frames_a.h /tmp/frames_b.h || { echo "::error::$f is not what frames_src.h generates: run the command in its line 2"; exit 1; }
           done
 
+      - name: Run host tests
+        working-directory: ./Firmware
+        run: |
+          # Firmware logic that builds without Arduino has tests in <sketch>/tests/*.cpp; each is a
+          # program that fails (assert) when a check does not hold.
+          n=0
+          for t in */tests/*.cpp; do
+            [ -e "$t" ] || continue
+            echo "== $t"
+            c++ -std=c++11 -Wall -Wextra -Werror "$t" -o /tmp/host_test && /tmp/host_test || { echo "::error file=Firmware/$t::host test failed"; exit 1; }
+            n=$((n + 1))
+          done
+          echo "$n host test(s) passed"
+
+  build_arythmatik:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        firmware: ["ARYTHMATIK_Buds", "ARYTHMATIK_Euclid", "ARYTHMATIK_Gate-seq", "ARYTHMATIK_Labor", "ARYTHMATIK_Ping", "ARYTHMATIK_Stitch", "ARYTHMATIK_DEBUG", "ARYTHMATIK_Cat", "ARYTHMATIK_Fungi", "ARYTHMATIK_Kiss", "ARYTHMATIK_Walz"]
+
+    steps:
+      - name: Clone repo
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Set up Arduino CLI, AVR core and libraries
+        uses: ./.github/actions/setup-arduino
+
       - name: Compile sketch and rename output file for release
         working-directory: ./Firmware
+        env:
+          FIRMWARE: ${{ matrix.firmware }}
         run: |
           # Each .hex also runs on LGT8F328P boards (LGT8F_Compat.h), so it has to fit
           # below the LGT8F bootloader at 0x7400 (29,696 bytes); the build fails if not.
@@ -89,79 +102,74 @@ jobs:
           # SSD1306_NO_SPLASH: leave out the Adafruit library's splash logos (~1.2 KB of flash,
           # never shown). It has to be a compiler flag: it must reach the library's own .cpp.
           FLAGS="-DSSD1306_NO_SPLASH"
-          arduino-cli compile -v -b ${{ matrix.board}} $SIZE_LIMIT --build-property "build.extra_flags=$FLAGS" ${{ matrix.firmware}} -e --output-dir=./build/${{ matrix.boardpath }}
-          arduino-cli compile -v -b ${{ matrix.board}} $SIZE_LIMIT --build-property "build.extra_flags=$FLAGS -DENCODER_REVERSED" ${{ matrix.firmware}} -e --output-dir=./build_reversed/${{ matrix.boardpath }}
           mkdir -p ./release
-          cp ./build/${{ matrix.boardpath }}/${{ matrix.firmware }}.ino.hex ./release/${{ matrix.firmware }}.${{ matrix.boardpath }}.hex
-          cp ./build_reversed/${{ matrix.boardpath }}/${{ matrix.firmware }}.ino.hex ./release/${{ matrix.firmware }}.${{ matrix.boardpath }}.reversed.hex
+          # Both Nano bootloaders, in one job: nano and nanoOldBootloader.
+          for b in "arduino:avr:nano nano" "arduino:avr:nano:cpu=atmega328old nanoOldBootloader"; do
+            set -- $b
+            arduino-cli compile -v -b "$1" $SIZE_LIMIT --build-property "build.extra_flags=$FLAGS" "$FIRMWARE" -e --output-dir="./build/$2"
+            arduino-cli compile -v -b "$1" $SIZE_LIMIT --build-property "build.extra_flags=$FLAGS -DENCODER_REVERSED" "$FIRMWARE" -e --output-dir="./build_reversed/$2"
+            cp "./build/$2/$FIRMWARE.ino.hex" "./release/$FIRMWARE.$2.hex"
+            cp "./build_reversed/$2/$FIRMWARE.ino.hex" "./release/$FIRMWARE.$2.reversed.hex"
+          done
 
       - name: Upload release artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
-          name: release-artifacts-${{ matrix.boardpath }}-${{ matrix.firmware }}
+          name: release-artifacts-${{ matrix.firmware }}
           path: ./Firmware/release/*.hex
+          if-no-files-found: error
 
   # The betas of the beta page (dl.modulove.io/arythmatik/beta/). They are built and attached to
   # every release too, so the website takes their .hex files from the release like the others.
   # They set the encoder direction in the module setup, so there is no reversed build.
   build_beta:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     strategy:
+      fail-fast: false
       matrix:
         firmware: ["ARYTHMATIK_BeatSeq", "ARYTHMATIK_Cartograph", "ARYTHMATIK_Collision", "ARYTHMATIK_Diptych", "ARYTHMATIK_Euclid-XOX", "ARYTHMATIK_Euclid-beta", "ARYTHMATIK_PatchResponder", "ARYTHMATIK_QuantumSequencer", "ARYTHMATIK_RedDots", "ARYTHMATIK_Rendezvous", "ARYTHMATIK_TriggerLooper", "ARYTHMATIK_TriggerRouter", "ARYTHMATIK_Zeitmaschine", "ARYTHMATIK_aColony", "ARYTHMATIK_xRoads"]
-        board: ["arduino:avr:nano", "arduino:avr:nano:cpu=atmega328old"]
-        include:
-          - board: arduino:avr:nano
-            boardpath: nano
-          - board: arduino:avr:nano:cpu=atmega328old
-            boardpath: nanoOldBootloader
 
     steps:
       - name: Clone repo
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           submodules: recursive
 
-      - name: Setup Arduino CLI
-        uses: arduino/setup-arduino-cli@v1.1.1
-
-      - name: Install Arduino platform and libraries
-        run: |
-          # The same as in build_arythmatik.
-          arduino-cli core update-index
-          arduino-cli core install arduino:avr
-          arduino-cli config init
-          arduino-cli config set library.enable_unsafe_install true
-          arduino-cli lib install --git-url https://github.com/pololu/fastgpio-arduino.git
-          arduino-cli lib install "Adafruit GFX Library"
-          arduino-cli lib install "Adafruit SSD1306"
-          arduino-cli lib install Encoder
-          arduino-cli lib install EncoderButton
-          arduino-cli lib install FastLED
-          arduino-cli lib install U8g2
+      - name: Set up Arduino CLI, AVR core and libraries
+        uses: ./.github/actions/setup-arduino
 
       - name: Compile beta and rename output file for release
         working-directory: ./Firmware
+        env:
+          FIRMWARE: ${{ matrix.firmware }}
         run: |
           # Same size limit and flags as the released firmware (see build_arythmatik).
           SIZE_LIMIT="--build-property upload.maximum_size=29696"
           FLAGS="-DSSD1306_NO_SPLASH"
-          arduino-cli compile -v -b ${{ matrix.board}} $SIZE_LIMIT --build-property "build.extra_flags=$FLAGS" ${{ matrix.firmware}} -e --output-dir=./build/${{ matrix.boardpath }}
           mkdir -p ./release
-          cp ./build/${{ matrix.boardpath }}/${{ matrix.firmware }}.ino.hex ./release/${{ matrix.firmware }}.${{ matrix.boardpath }}.hex
+          for b in "arduino:avr:nano nano" "arduino:avr:nano:cpu=atmega328old nanoOldBootloader"; do
+            set -- $b
+            arduino-cli compile -v -b "$1" $SIZE_LIMIT --build-property "build.extra_flags=$FLAGS" "$FIRMWARE" -e --output-dir="./build/$2"
+            cp "./build/$2/$FIRMWARE.ino.hex" "./release/$FIRMWARE.$2.hex"
+          done
 
       - name: Upload release artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
-          name: release-artifacts-beta-${{ matrix.boardpath }}-${{ matrix.firmware }}
+          name: release-artifacts-beta-${{ matrix.firmware }}
           path: ./Firmware/release/*.hex
+          if-no-files-found: error
 
   release:
-    needs: [build_arythmatik, build_beta]
+    needs: [checks, build_arythmatik, build_beta]
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
     steps:
       - name: Download release artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           path: releases/
 
@@ -169,26 +177,72 @@ jobs:
         run: ls -R
 
       - name: Create Release and attach files
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3.0.5
         if: startsWith(github.ref, 'refs/tags/')
         with:
           files: releases/**/*.hex
           generate_release_notes: true
 
-  # Trigger the Hugo deployment on modulove.github.io after successful release
+  # Trigger the Hugo deployment on modulove.github.io after a release. The default GITHUB_TOKEN
+  # cannot start a workflow in another repository, so this needs a credential of its own:
+  # - the deploy GitHub App, once it is set up (repository variable DEPLOY_APP_CLIENT_ID and
+  #   secret DEPLOY_APP_PRIVATE_KEY): a fresh one-hour token for every run, nothing expires;
+  # - otherwise the personal access token MODULOVE_DEPLOY_TOKEN, which expires: every run shows
+  #   its expiry date and warns 45 days ahead.
+  # A manual run of this workflow checks the credential without deploying.
   trigger_hugo_deploy:
     needs: [release]
     runs-on: ubuntu-latest
-    if: startsWith(github.ref, 'refs/tags/')
+    timeout-minutes: 5
+    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
     steps:
-      - name: Trigger Hugo deployment workflow
-        uses: actions/github-script@v7
+      - name: Get a token from the deploy GitHub App
+        id: app
+        if: vars.DEPLOY_APP_CLIENT_ID != ''
+        uses: actions/create-github-app-token@v3
         with:
-          github-token: ${{ secrets.MODULOVE_DEPLOY_TOKEN }}
+          client-id: ${{ vars.DEPLOY_APP_CLIENT_ID }}
+          private-key: ${{ secrets.DEPLOY_APP_PRIVATE_KEY }}
+          owner: modulove
+          repositories: modulove.github.io
+          permission-actions: write
+
+      - name: Trigger Hugo deployment workflow
+        uses: actions/github-script@v9
+        env:
+          VIA_APP: ${{ steps.app.outputs.token != '' }}
+        with:
+          github-token: ${{ steps.app.outputs.token || secrets.MODULOVE_DEPLOY_TOKEN }}
           script: |
-            await github.rest.actions.createWorkflowDispatch({
-              owner: 'modulove',
-              repo: 'modulove.github.io',
-              workflow_id: 'hugo.yml',
-              ref: 'main'
-            });
+            const target = { owner: 'modulove', repo: 'modulove.github.io', workflow_id: 'hugo.yml' };
+            const fix = 'Renew the token (or set up the deploy app), then run the site workflow ' +
+              '"Deploy Hugo site to Pages" by hand so this release reaches the site.';
+            let res;
+            try {
+              res = await github.rest.actions.getWorkflow(target);
+            } catch (e) {
+              core.setFailed(`The deploy credential cannot reach ${target.repo} (HTTP ${e.status}). ${fix}`);
+              return;
+            }
+            if (process.env.VIA_APP === 'true') {
+              core.info('Credential: deploy GitHub App (one-hour token, nothing expires)');
+            } else {
+              const exp = res.headers['github-authentication-token-expiration'];
+              if (!exp) {
+                core.info('Credential: MODULOVE_DEPLOY_TOKEN, no expiry date');
+              } else {
+                let t = Date.parse(exp);
+                if (isNaN(t)) t = Date.parse(exp.replace(' ', 'T').replace(' UTC', 'Z').replace(/ ([+-]\d\d)(\d\d)$/, '$1:$2'));
+                const days = Math.floor((t - Date.now()) / 86400000);
+                core.info(`Credential: MODULOVE_DEPLOY_TOKEN, expires ${exp} (in ${days} days)`);
+                if (isNaN(days) || days < 45) {
+                  core.warning(`MODULOVE_DEPLOY_TOKEN expires ${exp}. After that, releases no longer reach the site. ${fix}`);
+                }
+              }
+            }
+            if (!context.ref.startsWith('refs/tags/')) {
+              core.info('Manual run: credential checked, the site is not deployed.');
+              return;
+            }
+            await github.rest.actions.createWorkflowDispatch({ ...target, ref: 'main' });
+            core.info('Site deploy started.');

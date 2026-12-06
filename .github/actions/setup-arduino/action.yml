@@ -1,0 +1,26 @@
+name: Set up Arduino CLI, AVR core and libraries
+description: >
+  The toolchain every A-RYTH-MATIK build uses, with fixed versions, so a library release cannot
+  change a firmware unnoticed. To update one, change its version here (the only place) and check
+  the build.
+runs:
+  using: composite
+  steps:
+    - name: Install Arduino CLI
+      uses: arduino/setup-arduino-cli@v2.1.0
+      with:
+        version: 1.6.0
+
+    - name: Install AVR core and libraries
+      shell: bash
+      run: |
+        arduino-cli core update-index
+        arduino-cli core install arduino:avr@1.8.8
+        # --no-deps: the dependencies (Adafruit BusIO, Bounce2) are listed with their versions too.
+        arduino-cli lib install --no-deps \
+          "Adafruit BusIO@1.17.4" "Adafruit GFX Library@2.0.0" "Adafruit SSD1306@2.5.18" \
+          "Bounce2@2.71.0" "Encoder@1.4.4" "EncoderButton@1.0.7" "FastGPIO@2.2.0" \
+          "FastLED@3.10.10" "U8g2@2.36.19"
+        arduino-cli version
+        arduino-cli core list
+        arduino-cli lib list
