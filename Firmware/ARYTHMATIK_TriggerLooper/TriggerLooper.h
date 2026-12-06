@@ -70,9 +70,13 @@ class TriggerLooper {
     return interval;
   }
 
+  void restartOnNextClock() {
+    started = false;
+  }
+
   void rewind() {
     step = length - 1;
-    started = false;
+    restartOnNextClock();
     resetClockTiming();
   }
 
