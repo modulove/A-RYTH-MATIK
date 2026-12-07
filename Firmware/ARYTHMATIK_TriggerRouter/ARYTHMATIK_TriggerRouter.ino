@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 s0ca
+// SPDX-License-Identifier: MIT
+
 // Trigger Router for the A-RYTH-MATIK, by Mathias (s0ca):
 // https://github.com/s0ca/A-RYTH-MATIK_CFW (Trigger Router).
 // Beta for the Modulove beta page: one .hex for Arduino Nano and LGT8F328P boards

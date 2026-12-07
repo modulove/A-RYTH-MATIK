@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 s0ca
+// SPDX-License-Identifier: MIT
+
 /*
  * Trigger Looper for the A-RYTH-MATIK (beta)
  *

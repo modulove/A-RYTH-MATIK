@@ -56,3 +56,10 @@ markers: a thick outline marks the current step, filled markers show the answers
   swapped, `OUT 1-3` swapped with `OUT 4-6`). It is saved for the whole module and shared by all
   A-RYTH-MATIK firmware. Patch Responder uses the encoder button only.
 - Patch Responder keeps no other settings.
+
+## License
+
+Patch Responder is licensed under the MIT license, Copyright (c) 2026 s0ca: see [LICENSE](LICENSE),
+the license of the original in [s0ca/A-RYTH-MATIK_CFW](https://github.com/s0ca/A-RYTH-MATIK_CFW).
+The changes in this version are MIT licensed too, like the rest of this repository (LICENSE in the
+repository root).

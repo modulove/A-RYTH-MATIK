@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 s0ca
+// SPDX-License-Identifier: MIT
+
 #pragma once
 
 // Pattern storage in EEPROM. Include after LGT8F_Compat.h (it provides EEPROM for both chips):
