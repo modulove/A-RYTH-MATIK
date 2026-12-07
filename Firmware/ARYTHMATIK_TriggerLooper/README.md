@@ -175,3 +175,10 @@ Clock `INT` at 120 BPM, **RST** on **Fill**, 16 steps for both patterns. `OUT 1`
 - **Clear one track:** select it on the main screen, hold the encoder at least two seconds, release.
 - **Clear the active pattern:** in the menu, select **Clear A (2 s)** or **Clear B (2 s)**, hold at
   least two seconds and release. The cleared pattern is saved.
+
+## License
+
+Trigger Looper is licensed under the MIT license, Copyright (c) 2026 s0ca: see [LICENSE](LICENSE),
+the license of the original in [s0ca/A-RYTH-MATIK_CFW](https://github.com/s0ca/A-RYTH-MATIK_CFW).
+The changes in this version are MIT licensed too, like the rest of this repository (LICENSE in the
+repository root).

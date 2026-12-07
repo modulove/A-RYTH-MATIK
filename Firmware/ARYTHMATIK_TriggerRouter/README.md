@@ -58,3 +58,10 @@ any beyond that. For full 3 ms pulses on one output, keep at least 3.25 ms betwe
   swapped, `OUT 1-3` swapped with `OUT 4-6`). It is saved for the whole module and shared by all
   A-RYTH-MATIK firmware.
 - The mode settings last until power-off; the module starts in **Groups** with the defaults.
+
+## License
+
+Trigger Router is licensed under the MIT license, Copyright (c) 2026 s0ca: see [LICENSE](LICENSE),
+the license of the original in [s0ca/A-RYTH-MATIK_CFW](https://github.com/s0ca/A-RYTH-MATIK_CFW).
+The changes in this version are MIT licensed too, like the rest of this repository (LICENSE in the
+repository root).

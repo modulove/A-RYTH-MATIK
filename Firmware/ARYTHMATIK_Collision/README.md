@@ -75,3 +75,10 @@ on a computer (not on the module):
 ```sh
 c++ -std=c++11 -Wall -Wextra -Werror tests/timing.cpp -o collision-timing && ./collision-timing
 ```
+
+## License
+
+Collision is licensed under the MIT license, Copyright (c) 2026 s0ca: see [LICENSE](LICENSE), the
+license of the original in [s0ca/A-RYTH-MATIK_CFW](https://github.com/s0ca/A-RYTH-MATIK_CFW). The
+changes in this version are MIT licensed too, like the rest of this repository (LICENSE in the
+repository root).
