@@ -46,3 +46,6 @@
 [submodule "Firmware/ARYTHMATIK_BeatSeq/src/libmodulove"]
 	path = Firmware/ARYTHMATIK_BeatSeq/src/libmodulove
 	url = https://github.com/awonak/libModulove.git
+[submodule "Firmware/ARYTHMATIK_Patchwork/src/libmodulove"]
+	path = Firmware/ARYTHMATIK_Patchwork/src/libmodulove
+	url = https://github.com/awonak/libModulove.git

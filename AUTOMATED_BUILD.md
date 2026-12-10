@@ -69,9 +69,10 @@ release as well, so the website takes their `.hex` files from the release like t
 
 - **ARYTHMATIK_BeatSeq**, **ARYTHMATIK_Cartograph**, **ARYTHMATIK_Collision**,
   **ARYTHMATIK_Diptych**, **ARYTHMATIK_Euclid-XOX**, **ARYTHMATIK_Euclid-beta**,
-  **ARYTHMATIK_PatchResponder**, **ARYTHMATIK_QuantumSequencer**, **ARYTHMATIK_RedDots**,
-  **ARYTHMATIK_Rendezvous**, **ARYTHMATIK_TriggerLooper**, **ARYTHMATIK_TriggerRouter**,
-  **ARYTHMATIK_Zeitmaschine**, **ARYTHMATIK_aColony**, **ARYTHMATIK_xRoads**
+  **ARYTHMATIK_PatchResponder**, **ARYTHMATIK_Patchwork**, **ARYTHMATIK_QuantumSequencer**,
+  **ARYTHMATIK_RedDots**, **ARYTHMATIK_Rendezvous**, **ARYTHMATIK_TriggerLooper**,
+  **ARYTHMATIK_TriggerRouter**, **ARYTHMATIK_Zeitmaschine**, **ARYTHMATIK_aColony**,
+  **ARYTHMATIK_xRoads**
 
 The firmware page only shows the released firmware; the beta page links the betas' files.
 
@@ -81,7 +82,7 @@ The system creates:
 - `FIRMWARE.nano.hex` - Arduino Nano
 - `FIRMWARE.nanoOldBootloader.hex` - Arduino Nano (Old Bootloader)
 
-Two files per firmware and per beta: 11 firmware and 15 betas = **52 .hex files** per release.
+Two files per firmware and per beta: 11 firmware and 16 betas = **54 .hex files** per release.
 
 There are no `reversed` files: every firmware sets the encoder direction and an upside-down
 panel in the module setup (hold the encoder button while switching the module on). Releases up
