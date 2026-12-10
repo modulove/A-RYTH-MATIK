@@ -41,6 +41,8 @@ For testing: the beta page has them, and every release builds them.
 | [Trigger Router](ARYTHMATIK_TriggerRouter) | Routes the hits at `CLK` to the six outputs in five modes. By s0ca. |
 | [Collision](ARYTHMATIK_Collision) | Two rhythms in: where they meet and where they don't, each on its own outputs. By s0ca. |
 | [Patch Responder](ARYTHMATIK_PatchResponder) | A four-step call and response with other modules. By s0ca. |
+| [SNOW](ARYTHMATIK_Snow) | Just for fun: snow falls on the display, and the flakes play the six outputs. |
+| [FIREWORK](ARYTHMATIK_Firework) | Just for fun: rockets burst on the display, and the show plays the six outputs. |
 
 ## Shared files
 

@@ -1,4 +1,4 @@
-// Snowfall: the snow. Flakes, wind and gusts in fixed point, the events for the outputs (a flake
+// SNOW: the snow. Flakes, wind and gusts in fixed point, the events for the outputs (a flake
 // appears, a flake leaves at the bottom, left or right), and drawing into one 8-pixel page of the
 // display. No hardware access, so the same code also runs on a computer.
 #pragma once

@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Modulove
 // SPDX-License-Identifier: MIT
 //
-// Trigger Looper's PageOled (s0ca/A-RYTH-MATIK_CFW). Changed for Snowfall and Fireworks: the boot
+// Trigger Looper's PageOled (s0ca/A-RYTH-MATIK_CFW). Changed for SNOW and FIREWORK: the boot
 // screen is drawn by the sketch, buffer() gives the page's columns to draw straight into, and the
 // bus runs at up to 1 MHz.
 

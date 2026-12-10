@@ -1,4 +1,4 @@
-// Fireworks: the show. Rockets, bursts and sparks in fixed point, the events for the outputs, and
+// FIREWORK: the show. Rockets, bursts and sparks in fixed point, the events for the outputs, and
 // drawing into one 8-pixel page of the display. No hardware access, so the same code also runs on a
 // computer.
 //

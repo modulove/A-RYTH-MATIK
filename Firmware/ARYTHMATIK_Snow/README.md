@@ -1,4 +1,4 @@
-# Snowfall (beta)
+# SNOW (beta)
 
 Snow falls on the display, and the flakes play the six outputs: where a flake leaves the screen,
 and when a new one comes into view. Wind and gusts blow the snow around, and bigger flakes give
@@ -7,7 +7,7 @@ longer gates. It is a beta for testing: flash it from the
 folder (see [Build](../README.md#build)). One `.hex` runs on the Arduino Nano and on LGT8F328P
 boards.
 
-> **Beta b1.** The start screen shows `SNOWFALL` and `beta b1`.
+> **Beta b1.** The start screen shows `SNOW` and `beta b1`.
 
 ## Outputs
 

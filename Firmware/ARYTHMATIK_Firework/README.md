@@ -1,4 +1,4 @@
-# Fireworks (beta)
+# FIREWORK (beta)
 
 Rockets rise and burst on the display, and the show plays the six outputs: a rocket going up, the
 bursts in the left, middle and right of the sky, and the crackle. Bigger bursts give longer gates,
@@ -7,7 +7,7 @@ it from the [beta page](https://dl.modulove.io/arythmatik/beta/) once it is list
 it from this folder (see [Build](../README.md#build)). One `.hex` runs on the Arduino Nano and on
 LGT8F328P boards.
 
-> **Beta b1.** The start screen shows `FIREWORKS` and `beta b1`.
+> **Beta b1.** The start screen shows `FIREWORK` and `beta b1`.
 
 ## Outputs
 

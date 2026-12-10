@@ -1,14 +1,16 @@
 /*
- * Snowfall for the A-RYTH-MATIK
+ * FIREWORK for the A-RYTH-MATIK
  *
- * Falling snow on the display, and the flakes play the outputs:
- *   OUT 1-3  a flake leaves at the bottom: left, middle or right third of the ground
- *   OUT 4    a flake leaves at the left edge
- *   OUT 5    a flake leaves at the right edge
- *   OUT 6    a new flake comes into view
- * Bigger flakes give longer gates. CLK: free, step (each clock moves the snow on) or quantize
- * (the gates wait for the next clock). RST: clear the screen, or replay the same snowfall.
- * Turn = wind. Click = menu: turn to choose, click to change, click again when done.
+ * Rockets rise and burst: peony, ring, willow and crackle shells. The show plays the outputs:
+ *   OUT 1    a rocket goes up: high while it rises
+ *   OUT 2-4  a burst in the left, middle or right third of the sky
+ *   OUT 5    a crackle spark pops
+ *   OUT 6    every burst
+ * Bigger bursts give longer gates. CLK: free, launch (each clock can send a rocket up), step (each
+ * clock moves the show on) or quantize (the gates wait for the next clock). RST: clear the sky,
+ * replay the same show, or start the finale.
+ * Turn = rate (how often rockets go up). Click = menu: turn to choose, click to change, click again
+ * when done.
  *
  * One .hex for Arduino Nano and LGT8F328P boards (LGT8F_Compat.h); encoder direction and panel
  * orientation from the module setup (ModuleSetup.h, hold the button at power-on).
@@ -21,8 +23,8 @@
 #include <string.h>
 #include <util/atomic.h>
 
+#include "Fireworks.h"
 #include "PageOled.h"
-#include "Snow.h"
 
 #define FW_VERSION "beta b1"
 
@@ -34,27 +36,26 @@ constexpr uint8_t clockLedMask = _BV(PD4);
 uint8_t clockMask = _BV(PB5);
 uint8_t resetMask = _BV(PB3);
 
-constexpr uint8_t tickMs = 10;  // the snow moves in steps of 10 ms
+constexpr uint8_t tickMs = 20;  // the show moves in steps of 20 ms
 constexpr uint16_t bootMs = 1500;
 constexpr uint16_t holdMs = 600;
-constexpr uint16_t windShownMs = 2000;
+constexpr uint16_t rateShownMs = 2000;
 constexpr uint16_t menuIdleMs = 10000;
-constexpr uint16_t replaySeed = 0x2512;
+constexpr uint16_t replaySeed = 0x5EED;
 
 // ---------- settings ----------
-enum ClockMode : uint8_t { Free, Step, Quantize, ClockModes };
-enum ResetMode : uint8_t { Clear, Replay, ResetModes };
+enum ClockMode : uint8_t { Free, LaunchOnClock, Step, Quantize, ClockModes };
+enum ResetMode : uint8_t { Clear, Replay, FinaleOnReset, ResetModes };
 
 struct Settings {
-  int8_t wind = 0;       // -16..16, steps of 8/256 px per 10 ms
-  uint8_t gusts = 3;     // 0..8, steps of 16
-  uint8_t flakes = 40;   // 4..96
-  uint8_t size = 2;      // 0..SizeMixes-1
-  uint8_t gate = 4;      // 1..8: the gate lengths times gate/4
-  uint8_t gap = 1;       // index into gapMs
-  uint8_t clock = Free;  // ClockMode
-  uint8_t step = 8;      // Step mode: steps of 10 ms per clock, 1..32
-  uint8_t reset = Clear; // ResetMode
+  uint8_t rate = 4;                   // 1..fw::Rates
+  uint8_t shells = fw::MixedShells;   // fw::Shells
+  uint8_t sizes = fw::MixedSizes;     // fw::Sizes
+  uint8_t gate = 4;                   // 1..8: the burst gates times gate/4
+  uint8_t gap = 1;                    // index into gapMs
+  uint8_t clock = Free;               // ClockMode
+  uint8_t step = 3;                   // Step mode: steps of 20 ms per clock, 1..32
+  uint8_t reset = Clear;              // ResetMode
 };
 struct SettingsRecord {
   uint8_t tag;
@@ -62,10 +63,11 @@ struct SettingsRecord {
   uint8_t check;
 };
 constexpr int settingsAddress = 0;
-constexpr uint8_t settingsTag = 0x53;
+constexpr uint8_t settingsTag = 0x47;
 
-// Gate length of each flake shape (dot, small, plus, star) at gate 4, in ms.
-const uint8_t gateBaseMs[4] PROGMEM = { 10, 25, 50, 100 };
+// Gate of a small, medium and large burst at gate 4, in ms.
+const uint8_t burstBaseMs[3] PROGMEM = { 20, 50, 100 };
+constexpr uint8_t crackleMs = 5;
 // Shortest time an output stays low before it can fire again.
 const uint8_t gapMs[] PROGMEM = { 2, 5, 10, 20, 50, 100 };
 constexpr uint8_t gapChoices = sizeof gapMs;
@@ -78,19 +80,20 @@ uint32_t saveAskedAt;
 // ---------- hardware ----------
 Encoder encoder(3, 2);  // clockwise counts up on a normal module; the module setup reverses it
 PageOled display;
-snow::Sky sky;
+fw::Show show;
 uint8_t ms;  // module setup: MS_ENC, MS_PANEL
 
 // Outputs and clock: shared with the interrupts.
 volatile uint8_t activeOutputs;
-volatile uint8_t gateLeft[snow::Events];  // ms until the gate ends
-volatile uint8_t lowFor[snow::Events];    // ms since the gate ended (up to 255)
-volatile uint8_t gateMs[4];               // gate length of each shape, from the settings
+volatile uint16_t gateLeft[fw::Events];  // ms until the gate ends
+volatile uint8_t lowFor[fw::Events];     // ms since the gate ended (up to 255)
+volatile uint16_t burstMs[3];            // burst gates, from the settings
 volatile uint8_t gapLimit;
 volatile uint8_t clockMode;
 volatile uint8_t stepTicks;
-volatile uint8_t pendingTicks;            // Step mode: steps the clock asked for
-volatile uint8_t pending[snow::Events];   // Quantize: waiting gates (shape + 1)
+volatile uint8_t pendingTicks;           // Step mode: steps the clock asked for
+volatile uint8_t launchRequests;         // Launch mode: clocks that may send a rocket up
+volatile uint8_t pending[fw::Events];    // Quantize: waiting events (see fw::Event)
 volatile bool resetRequested;
 volatile uint8_t clockLedLeft;
 uint8_t lastInputs;
@@ -109,14 +112,25 @@ void setOutputs(uint8_t mask) {
   PORTC = (PORTC & 0xF0) | (board & 0x07) | ((board >> 2) & 0x08);       // LED1-3, LED6
 }
 
-// A gate on output o for a flake of shape s, unless the output is still high or has not been low
-// for the gap yet. Interrupts off.
-void startGate(uint8_t o, uint8_t s) {
+// Gate length in ms of output o for an event value (fw::Event).
+uint16_t gateFor(uint8_t o, uint8_t value) {
+  if (o == fw::Launch) {
+    return value * tickMs;  // as long as the rocket rises
+  }
+  if (o == fw::Crackle) {
+    return crackleMs;
+  }
+  return burstMs[value - 1];
+}
+
+// A gate on output o, unless the output is still high or has not been low for the gap yet.
+// Interrupts off.
+void startGate(uint8_t o, uint8_t value) {
   const uint8_t bit = uint8_t(1) << o;
   if ((activeOutputs & bit) || lowFor[o] < gapLimit) {
     return;
   }
-  gateLeft[o] = gateMs[s];
+  gateLeft[o] = gateFor(o, value);
   lowFor[o] = 0;
   setOutputs(activeOutputs | bit);
 }
@@ -132,7 +146,7 @@ void clockLed(bool on) {
 // Every millisecond: gate ends, the gap counters and the clock LED.
 ISR(TIMER2_COMPA_vect) {
   uint8_t mask = activeOutputs;
-  for (uint8_t o = 0; o < snow::Events; ++o) {
+  for (uint8_t o = 0; o < fw::Events; ++o) {
     if (gateLeft[o]) {
       if (--gateLeft[o] == 0) {
         mask &= ~(uint8_t(1) << o);
@@ -153,9 +167,10 @@ ISR(PCINT0_vect) {
   const uint8_t rising = (inputs ^ lastInputs) & inputs;
   lastInputs = inputs;
   if (rising & resetMask) {
-    // Clocks before the reset no longer count; those after it move the new snow.
+    // Clocks before the reset no longer count; those after it play the new show.
     resetRequested = true;
     pendingTicks = 0;
+    launchRequests = 0;
     memset((void *)pending, 0, sizeof pending);
   }
   if (rising & clockMask) {
@@ -163,10 +178,14 @@ ISR(PCINT0_vect) {
     clockLedLeft = 10;
     if (clockMode == Step) {
       pendingTicks = pendingTicks > 255 - stepTicks ? 255 : pendingTicks + stepTicks;
+    } else if (clockMode == LaunchOnClock) {
+      if (launchRequests < 8) {
+        ++launchRequests;
+      }
     } else if (clockMode == Quantize) {
-      for (uint8_t o = 0; o < snow::Events; ++o) {
+      for (uint8_t o = 0; o < fw::Events; ++o) {
         if (pending[o]) {
-          startGate(o, pending[o] - 1);
+          startGate(o, pending[o]);
           pending[o] = 0;
         }
       }
@@ -176,18 +195,19 @@ ISR(PCINT0_vect) {
 
 // ---------- settings: apply, load, save ----------
 void applySettings() {
-  sky.wind = settings.wind * 8;
-  sky.gustAmount = settings.gusts * 16;
-  sky.count = settings.flakes;
-  sky.sizeMix = settings.size;
+  show.rate = settings.rate;
+  show.shells = settings.shells;
+  show.sizes = settings.sizes;
+  show.autoLaunch = settings.clock != LaunchOnClock;
   ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
-    for (uint8_t s = 0; s < 4; ++s) {
-      const uint16_t len = pgm_read_byte(&gateBaseMs[s]) * settings.gate / 4;
-      gateMs[s] = len < 3 ? 3 : len > 250 ? 250 : len;
+    for (uint8_t s = 0; s < 3; ++s) {
+      const uint16_t len = pgm_read_byte(&burstBaseMs[s]) * settings.gate / 4;
+      burstMs[s] = len < 3 ? 3 : len;
     }
     gapLimit = pgm_read_byte(&gapMs[settings.gap]);
     if (clockMode != settings.clock) {
       pendingTicks = 0;
+      launchRequests = 0;
       memset((void *)pending, 0, sizeof pending);
     }
     clockMode = settings.clock;
@@ -208,8 +228,8 @@ void loadSettings() {
   SettingsRecord record;
   EEPROM.get(settingsAddress, record);
   const Settings &s = record.settings;
-  if (record.tag != settingsTag || record.check != checksum(s) || s.wind < -16 || s.wind > 16 ||
-      s.gusts > 8 || s.flakes < 4 || s.flakes > snow::MaxFlakes || s.size >= snow::SizeMixes ||
+  if (record.tag != settingsTag || record.check != checksum(s) || s.rate < 1 || s.rate > fw::Rates ||
+      s.shells >= fw::ShellChoices || s.sizes >= fw::SizeChoices ||
       s.gate < 1 || s.gate > 8 || s.gap >= gapChoices || s.clock >= ClockModes || s.step < 1 ||
       s.step > 32 || s.reset >= ResetModes) {
     return;  // nothing saved yet, or another firmware's data: the defaults
@@ -232,13 +252,17 @@ void saveSettingsWhenQuiet() {
 }
 
 // ---------- menu ----------
-enum Item : uint8_t { Wind, Gusts, Flakes, Size, Gate, Gap, Clock, StepSize, Reset, Info, Back, Items };
-const char itemNames[Items][10] PROGMEM = {
-  "Wind", "Gusts", "Flakes", "Size", "Gate", "Gap", "Clock", "Step size", "Reset", "Info", "Back"
+enum Item : uint8_t {
+  Rate, Shells, Size, Gate, Gap, Clock, StepSize, Reset, Finale, Info, Back, Items
 };
-const char sizeNames[snow::SizeMixes][6] PROGMEM = { "fine", "small", "mixed", "large", "huge" };
-const char clockNames[ClockModes][6] PROGMEM = { "free", "step", "quant" };
-const char resetNames[ResetModes][7] PROGMEM = { "clear", "replay" };
+const char itemNames[Items][10] PROGMEM = {
+  "Rate", "Shells", "Size", "Gate", "Gap", "Clock", "Step size", "Reset",
+  "Finale!", "Info", "Back"
+};
+const char shellNames[fw::ShellChoices][8] PROGMEM = { "mixed", "peony", "ring", "willow", "crackle" };
+const char sizeNames[fw::SizeChoices][6] PROGMEM = { "small", "mixed", "large" };
+const char clockNames[ClockModes][7] PROGMEM = { "free", "launch", "step", "quant" };
+const char resetNames[ResetModes][7] PROGMEM = { "clear", "replay", "finale" };
 constexpr uint8_t menuRows = 5;  // display rows 1-5
 
 bool menuOpen;
@@ -246,7 +270,7 @@ bool editing;
 uint8_t menuItem;
 uint8_t menuTop;
 uint32_t menuUsedAt;
-uint32_t windShownUntil;
+uint32_t rateShownUntil;
 
 long encoderPosition;
 bool displayReady;
@@ -267,10 +291,9 @@ int8_t clampStep(int16_t value, int16_t low, int16_t high) {
 void changeItem(uint8_t item, int8_t delta) {
   Settings &s = settings;
   switch (item) {
-    case Wind: s.wind = clampStep(s.wind + delta, -16, 16); break;
-    case Gusts: s.gusts = clampStep(s.gusts + delta, 0, 8); break;
-    case Flakes: s.flakes = clampStep(s.flakes + 4 * delta, 4, snow::MaxFlakes); break;
-    case Size: s.size = clampStep(s.size + delta, 0, snow::SizeMixes - 1); break;
+    case Rate: s.rate = clampStep(s.rate + delta, 1, fw::Rates); break;
+    case Shells: s.shells = clampStep(s.shells + delta, 0, fw::ShellChoices - 1); break;
+    case Size: s.sizes = clampStep(s.sizes + delta, 0, fw::SizeChoices - 1); break;
     case Gate: s.gate = clampStep(s.gate + delta, 1, 8); break;
     case Gap: s.gap = clampStep(s.gap + delta, 0, gapChoices - 1); break;
     case Clock: s.clock = clampStep(s.clock + delta, 0, ClockModes - 1); break;
@@ -300,8 +323,8 @@ void updateEncoder() {
   const int8_t delta = clampStep((ms & MS_ENC) ? encoderPosition - position : position - encoderPosition, -8, 8);
   encoderPosition = position;
   if (!menuOpen) {
-    changeItem(Wind, delta);  // turning on the snow: the wind
-    windShownUntil = millis() + windShownMs;
+    changeItem(Rate, delta);  // turning on the show: the rate
+    rateShownUntil = millis() + rateShownMs;
     return;
   }
   menuUsedAt = millis();
@@ -328,6 +351,9 @@ void click() {
     editing = false;
   } else if (menuItem == Back) {
     closeMenu();
+  } else if (menuItem == Finale) {
+    show.finale();
+    closeMenu();  // to watch it
   } else if (menuItem != Info) {
     editing = true;
   }
@@ -359,13 +385,7 @@ void updateButton() {
 }
 
 // ---------- display ----------
-char *printNumber(char *out, int16_t value, bool sign) {
-  if (value < 0) {
-    *out++ = '-';
-    value = -value;
-  } else if (sign && value > 0) {
-    *out++ = '+';
-  }
+char *printNumber(char *out, uint16_t value) {
   char digits[6];
   uint8_t n = 0;
   do {
@@ -382,30 +402,23 @@ char *printNumber(char *out, int16_t value, bool sign) {
 void itemValue(uint8_t item, char *out) {
   *out = 0;
   switch (item) {
-    case Wind: printNumber(out, settings.wind, true); break;
-    case Gusts:
-      if (settings.gusts) {
-        printNumber(out, settings.gusts, false);
-      } else {
-        strcpy_P(out, PSTR("off"));
-      }
-      break;
-    case Flakes: printNumber(out, settings.flakes, false); break;
-    case Size: strcpy_P(out, sizeNames[settings.size]); break;
+    case Rate: printNumber(out, settings.rate); break;
+    case Shells: strcpy_P(out, shellNames[settings.shells]); break;
+    case Size: strcpy_P(out, sizeNames[settings.sizes]); break;
     case Gate:
-      out = printNumber(out, gateMs[snow::Dot], false);
+      out = printNumber(out, burstMs[0]);
       *out++ = '-';
-      strcpy_P(printNumber(out, gateMs[snow::Star], false), PSTR("ms"));
+      strcpy_P(printNumber(out, burstMs[2]), PSTR("ms"));
       break;
-    case Gap: strcpy_P(printNumber(out, pgm_read_byte(&gapMs[settings.gap]), false), PSTR("ms")); break;
+    case Gap: strcpy_P(printNumber(out, pgm_read_byte(&gapMs[settings.gap])), PSTR("ms")); break;
     case Clock: strcpy_P(out, clockNames[settings.clock]); break;
-    case StepSize: printNumber(out, settings.step, false); break;
+    case StepSize: printNumber(out, settings.step); break;
     case Reset: strcpy_P(out, resetNames[settings.reset]); break;
     case Info:
-      out = printNumber(out, fps, false);
+      out = printNumber(out, fps);
       *out++ = 'f';
       *out++ = ' ';
-      strcpy_P(printNumber(out, freeRam, false), PSTR("B"));
+      strcpy_P(printNumber(out, freeRam), PSTR("B"));
       break;
   }
 }
@@ -438,18 +451,22 @@ void drawMenuRow(uint8_t row) {
   display.setTextColor(1);
 }
 
-// The wind while it is turned on the snow: the top row.
-void drawWindRow() {
+// The rate while it is turned on the show: the top row.
+void drawRateRow() {
   display.fillRect(0, 0, 128, 8, 0);
   display.setCursor(0, 0);
-  display.print(F("WIND"));
-  char value[6];
-  printNumber(value, settings.wind, true);
+  display.print(F("RATE"));
+  char value[4];
+  printNumber(value, settings.rate);
   display.setCursor(30, 0);
   display.print(value);
-  display.drawFastVLine(94, 0, 7, 1);
-  const int8_t length = settings.wind * 2;  // 32 px each way
-  display.fillRect(length < 0 ? 94 + length : 95, 2, length < 0 ? -length : length, 3, 1);
+  for (uint8_t i = 0; i < fw::Rates; ++i) {
+    if (i < settings.rate) {
+      display.fillRect(58 + i * 7, 1, 5, 5, 1);
+    } else {
+      display.drawRect(58 + i * 7, 1, 5, 5, 1);
+    }
+  }
 }
 
 void drawBootPage() {
@@ -458,7 +475,7 @@ void drawBootPage() {
   display.setCursor(28, 16);
   display.print(F("A-RYTH-MATIK"));
   display.setCursor(40, 26);
-  display.print(F("SNOWFALL"));
+  display.print(F("FIREWORK"));
   display.setCursor(0, 56);
   display.print(F(FW_VERSION));
 }
@@ -480,15 +497,15 @@ void updateDisplay() {
   }
 
   display.startPage(nextPage);
-  sky.drawPage(display.buffer(), display.top());
+  show.drawPage(display.buffer(), display.top());
   if (booting) {
     drawBootPage();
   } else if (menuOpen) {
     if (nextPage >= 1 && nextPage <= menuRows) {
       drawMenuRow(nextPage);
     }
-  } else if (nextPage == 0 && int32_t(windShownUntil - now) > 0) {
-    drawWindRow();
+  } else if (nextPage == 0 && int32_t(rateShownUntil - now) > 0) {
+    drawRateRow();
   }
   if (!display.sendPage()) {
     displayReady = false;
@@ -529,11 +546,11 @@ uint16_t unusedRam() {
   return n;
 }
 
-// ---------- snow ----------
-// The flakes' events go to the outputs at once, or in Quantize mode wait for the next clock.
+// ---------- the show ----------
+// The show's events go to the outputs at once, or in Quantize mode wait for the next clock.
 void play(const uint8_t *events) {
   ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
-    for (uint8_t o = 0; o < snow::Events; ++o) {
+    for (uint8_t o = 0; o < fw::Events; ++o) {
       if (!events[o]) {
         continue;
       }
@@ -542,44 +559,54 @@ void play(const uint8_t *events) {
           pending[o] = events[o];
         }
       } else {
-        startGate(o, events[o] - 1);
+        startGate(o, events[o]);
       }
     }
   }
 }
 
-void updateSky() {
+void updateShow() {
   uint8_t steps;
+  uint8_t launches;
   bool reset;
   ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
     reset = resetRequested;
     resetRequested = false;
     steps = pendingTicks;
     pendingTicks = 0;
+    launches = launchRequests;
+    launchRequests = 0;
   }
   if (reset) {
     if (settings.reset == Replay) {
-      sky.begin(replaySeed, true);  // the same snowfall again, from a full screen
+      show.begin(replaySeed);  // the same show again
+    } else if (settings.reset == FinaleOnReset) {
+      show.finale();
     } else {
-      sky.clear();  // an empty screen; new snow falls in
+      show.clear();
     }
     lastTick = millis();
   }
-  uint8_t events[snow::Events] = {};
+  uint8_t events[fw::Events] = {};
+  while (launches--) {
+    if (show.rand8() % fw::Rates < settings.rate) {  // rate 10: every clock
+      show.launch(events);
+    }
+  }
   if (clockMode == Step) {
     while (steps--) {
-      sky.tick(events);
+      show.tick(events);
     }
     lastTick = millis();
   } else {
-    // Every 10 ms one step; after a long pause (a display retry) at most 4 to catch up.
+    // Every 20 ms one step; after a long pause (a display retry) at most 4 to catch up.
     for (uint8_t n = 0; uint32_t(millis() - lastTick) >= tickMs; ++n) {
       if (n == 4) {
         lastTick = millis();
         break;
       }
       lastTick += tickMs;
-      sky.tick(events);
+      show.tick(events);
     }
   }
   play(events);
@@ -616,7 +643,7 @@ void setup() {
   loadSettings();
   memset((void *)lowFor, 255, sizeof lowFor);
   applySettings();
-  sky.begin(uint16_t(chipRandomSeed()), true);
+  show.begin(uint16_t(chipRandomSeed()));
   lastTick = millis();
   fpsStart = lastTick;
   bootEnd = lastTick + bootMs;
@@ -637,9 +664,9 @@ void setup() {
 }
 
 void loop() {
-  updateSky();
+  updateShow();
   updateEncoder();
   updateButton();
-  updateDisplay();  // one page per pass, so the snow and the controls never wait for a frame
+  updateDisplay();  // one page per pass, so the show and the controls never wait for a frame
   saveSettingsWhenQuiet();
 }
