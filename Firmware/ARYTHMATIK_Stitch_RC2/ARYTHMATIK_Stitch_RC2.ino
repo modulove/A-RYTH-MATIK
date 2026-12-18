@@ -24,7 +24,7 @@
  *   ROT (panel upside down: display, jacks) and ENC (encoder direction) are the module setup
  *   shared with the other firmwares (ModuleSetup.h, EEPROM byte 1000)
  * - Serial @115200 mini protocol:
- *     V?                           -> V=STITCH-USR2 (protocol version, for the web editor)
+ *     V?                           -> V=STITCH-USR3 (protocol version, for the web editor)
  *     P?                           -> P=h1,h2,h3,h4,h5,h6,h7,LLLLLLL  (current pattern CH1..CH7,
  *                                     L = track length - 1 in hex, one digit per track)
  *     P=h1,...,h6[,h7[,LLLLLLL]]   -> load current pattern + save
@@ -493,31 +493,28 @@ static inline bool fastRandomChance(uint8_t percent) {
 // kicks and CH7 long hat remain unchanged. No extra pattern tables/RAM.
 // Length is random: SHORT = last 4 steps (13-16), LONG = last 8 steps (9-16, a bit denser).
 // Bit 0 = step 16, so mask 3 covers steps 13-16 and mask 7 covers steps 9-16.
+// The fill adds the same notes to both groups (CH2/CH5 snares, CH3/CH6 hats): CH4-CH6 are an
+// alternative pattern for the same drums, chosen outside the module (e.g. a Doepfer A-182 switch).
 static inline void manualApplyFill() {
   manualSaveBase();
   uint8_t r=fastRandom8();
   const uint8_t m = (r & 0x80) ? 7 : 3;   // 50% long, 50% short
-  // Snare 2: one or two ghost notes in the fill window (one more in a long fill).
-  ch2_step |= (uint16_t)(1u << (r & m));
-  if (r & 0x20) ch2_step |= (uint16_t)(1u << ((r >> 2) & m));
-  if (m == 7) ch2_step |= (uint16_t)(1u << (fastRandom8() & m));
-  // Alternate snare 5: occasional, complementary last-beat accent.
+  // Snare: one or two ghost notes in the fill window (one more in a long fill).
+  uint16_t sn = (uint16_t)(1u << (r & m));
+  if (r & 0x20) sn |= (uint16_t)(1u << ((r >> 2) & m));
+  if (m == 7) sn |= (uint16_t)(1u << (fastRandom8() & m));
+  // Hat: a variable two-hit roll near the bar ending (three hits in a long fill).
   r=fastRandom8();
-  if (r & 0x80) ch5_step |= (uint16_t)((1u << (r & m)) & ~ch2_step);
-  // Short hat 3: a variable two-hit roll near the bar ending (three hits in a long fill).
-  r=fastRandom8();
-  ch3_step |= (uint16_t)(1u << (r & m));
-  ch3_step |= (uint16_t)(1u << ((r >> 3) & m));
-  if (m == 7) ch3_step |= (uint16_t)(1u << (fastRandom8() & m));
-  // Alternate short hat 6: one accent that avoids hat 3 if possible.
-  r=fastRandom8();
-  ch6_step |= (uint16_t)((1u << (r & m)) & ~ch3_step);
+  uint16_t ht = (uint16_t)(1u << (r & m)) | (uint16_t)(1u << ((r >> 3) & m));
+  if (m == 7) ht |= (uint16_t)(1u << (fastRandom8() & m));
+  ch2_step |= sn; ch5_step |= sn;
+  ch3_step |= ht; ch6_step |= ht;
   manualFillActive=true;
 }
 
 // -------- GEN + MUT (compact musical) --------
-// Generative routing: CH1 kick, CH2 snare, CH3 short hat,
-// CH4 alternate kick, CH5 long-hat accents, CH6 alternate short hat.
+// Generative routing: group A = CH1 kick, CH2 snare, CH3 hat; group B = CH4-CH6, an alternative
+// pattern for the same three drums; CH7 long hi-hat.
 // Masks use bit 15 as step 1 and bit 0 as step 16.
 static const uint16_t GEN_KICK_ANCHORS = 0x8888u; // steps 1,5,9,13
 static const uint16_t GEN_SNARE_ANCHORS = 0x0808u; // steps 5,13
@@ -547,20 +544,19 @@ static void genRandomPattern() {
   // CH3 short hats, primarily offbeat or eighth-note subdivisions.
   c = 0x2222u;
   for (uint8_t i=0;i<16;i+=2) if (fastRandomChance(38)) c |= (uint16_t)(1u << (15-i));
-  // CH6 alternate short hats, sparse and offset from CH3.
-  f = 0;
-  for (uint8_t i=0;i<16;i++) if (!(c & (1u << i)) && fastRandomChance(24)) f |= (uint16_t)(1u << i);
-  // CH4 alternate kick, low-density syncopations.
-  d = 0;
-  for (uint8_t i=0;i<16;i++) if (!(a & (1u << i)) && fastRandomChance(12)) d |= (uint16_t)(1u << i);
-  // CH7 inherits the sparse long-hat role, CH5 becomes alternate snare.
-  ch7_step = genSparseLongHat();
-  e = (uint16_t)(0x2020u & ~b);
   // CH2 snare on beats 2 and 4, with occasional ghost hits.
   b = GEN_SNARE_ANCHORS;
   if (fastRandomChance(26)) b |= (1u << 2);
   if (fastRandomChance(18)) b |= (1u << 10);
-  e &= ~b;
+  ch7_step = genSparseLongHat();
+  // Group B: a variation of group A (kick and snare anchors kept, a few steps changed).
+  d = a; e = b; f = c;
+  for (uint8_t i=0;i<16;i++) {
+    uint16_t bit = (uint16_t)(1u << i);
+    if (!(GEN_KICK_ANCHORS & bit) && fastRandomChance(12)) d ^= bit;
+    if (!(GEN_SNARE_ANCHORS & bit) && fastRandomChance(10)) e ^= bit;
+    if (fastRandomChance(20)) f ^= bit;
+  }
   lensAll16();
 }
 #undef a
@@ -582,15 +578,12 @@ static inline void mutateMask(uint16_t& m, uint16_t anchorMask) {
   }
 }
 static inline void mutateGE() {
-  // CH1 is the immutable kick track: MUT must never alter its bitmask.
-  mutateMask(ch2_step, ch2_step);  // the snare hits already there are kept; MUT only adds ghosts
+  // The kicks (CH1, CH4) never change; the snares (CH2, CH5) keep their hits and only gain ghosts.
+  mutateMask(ch2_step, ch2_step);
+  mutateMask(ch5_step, ch5_step);
   mutateMask(ch3_step, 0);
-  mutateMask(ch4_step, 0);
-  ch4_step &= (uint16_t)~ch1_step;  // alternate kick never doubles the main kick
-  mutateMask(ch5_step,0);
-  ch5_step &= ~ch2_step;
-  if (fastRandomChance(35)) ch7_step = genSparseLongHat();
   mutateMask(ch6_step, 0);
+  if (fastRandomChance(35)) ch7_step = genSparseLongHat();
 }
 
 // ---------- helpers ----------
@@ -860,7 +853,7 @@ static void serialPoll() {
   }
 
   // V? : protocol version, lets the web editor check the firmware
-  if (sBuf[0]=='V' && sBuf[1]=='?'){ Serial.println(F("V=STITCH-USR2")); return; }
+  if (sBuf[0]=='V' && sBuf[1]=='?'){ Serial.println(F("V=STITCH-USR3")); return; }
 
   uint16_t w[7]; uint8_t lens[4];
   // P? : dump current pattern (CH1..CH7 + lengths)
@@ -1533,15 +1526,10 @@ static uint8_t statAt(const uint16_t pl[4], uint8_t bit) {
   for (uint8_t k=0;k<4;k++) if (bitRead(pl[k],bit)) n |= (uint8_t)(1u<<k);
   return n;
 }
-// Role rules: the alternate kick never doubles the kick, the alternate snare never doubles the snare.
-static inline void applyRoleRules() {
-  ch4_step &= (uint16_t)~ch1_step;
-  ch5_step &= (uint16_t)~ch2_step;
-}
 // GEN on a user bank: start from one of its presets (its lengths included), then every step of
 // CH2..CH7 follows how often it is used in the bank. A step used in all 8 presets always stays;
 // a step that is on in the seed is kept with (n+8)/16, a step that is off is added with n/16.
-// CH1 (main kick) stays as in the seed.
+// The kicks (CH1, CH4) stay as in the seed.
 static void generateForActiveStyle() {
   if (genre >= STYLE_GE) {
     genRandomPattern();
@@ -1549,6 +1537,7 @@ static void generateForActiveStyle() {
   }
   loadPresetBase(genre, fastRandom8() & 7);
   for (uint8_t ch=1;ch<7;ch++) {
+    if (ch==3) continue;  // CH4 = kick of group B: stays as in the seed, like CH1
     uint16_t pl[4]; bankStats(genre, ch, pl);
     uint16_t m=chGet(ch);
     for (uint8_t st=0; st<trackLen[ch]; st++) {
@@ -1558,14 +1547,15 @@ static void generateForActiveStyle() {
     }
     chSet(ch,m);
   }
-  applyRoleRules();
 }
 // MUT on a user bank: one or two changes per track (CH2..CH7) on "uncertain" steps, used by
 // some presets of the bank but not all. A step moves toward the bank: on with n/8, off with
-// (8-n)/8. Steps used by every preset or by none never change. CH1 never changes; CH2 only adds.
+// (8-n)/8. Steps used by every preset or by none never change. The kicks (CH1, CH4) never change;
+// the snares (CH2, CH5) only gain hits.
 static void mutatePatternAll() {
   if (genre >= STYLE_GE) { mutateGE(); return; }
   for (uint8_t ch=1;ch<7;ch++) {
+    if (ch==3) continue;  // the kicks (CH1, CH4) never change
     uint16_t pl[4]; bankStats(genre, ch, pl);
     uint16_t m=chGet(ch);
     uint8_t changes = 1 + (fastRandom8() & 1);
@@ -1576,14 +1566,13 @@ static void mutatePatternAll() {
         if (n==0 || n==8) continue;
         uint16_t b=(uint16_t)(1u<<bit);
         uint8_t r=fastRandom8() & 7;
-        if (m & b) { if (ch!=1 && r >= n) m &= (uint16_t)~b; }
+        if (m & b) { if (ch!=1 && ch!=4 && r >= n) m &= (uint16_t)~b; }  // snares only gain hits
         else if (r < n) m |= b;
         break;
       }
     }
     chSet(ch,m);
   }
-  applyRoleRules();
 }
 
 // ------------- save/pattern ops -------------
@@ -2008,14 +1997,14 @@ static void runRstAction(uint8_t a) {
 // step 2). It now runs in the interrupt right after the step-1 outputs: same order, no delay,
 // so step 1 still plays the previous pattern and step 2 the new one, as with a fast loop.
 // Build-up bar, called at every bar wrap after the previous fill/build bar was restored (and, in
-// AUTO, after change_step()): the pattern is saved again and CH1 is overridden, CH4 muted.
+// AUTO, after change_step()): the pattern is saved again and both kicks (CH1, CH4) are overridden.
 // Returns true while a build-up bar plays: the caller then sets its fill flag and skips the fill.
 static bool buildOnWrap() {
   if (buildPending) { buildPending = 0; buildBars = buildLeft = (uint8_t)(2 << buildSel); }
   if (!buildLeft) return false;
   manualSaveBase();
   ch1_step = (buildLeft > (buildBars >> 1)) ? 0xAAAAu : 0xFFFFu;  // 8ths, then 16ths
-  ch4_step = 0;
+  ch4_step = ch1_step;  // group B kick builds up too
   buildLeft--;
   return true;
 }

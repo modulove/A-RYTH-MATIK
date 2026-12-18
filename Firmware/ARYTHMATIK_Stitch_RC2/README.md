@@ -2,14 +2,14 @@
 
 A fork of [STITCH](../ARYTHMATIK_Stitch) for the Modulove A-RYTH-MATIK that can act as a **master clock**: the CLK and RST jacks switch between inputs and outputs. It also adds a 7th track, **user pattern banks edited in a web editor**, per-track lengths (polyrhythms), GEN/MUT that learn from your patterns, reworked fills, a kick build-up and a new compact UI.
 
-> Status: the user-bank firmware (`STITCH-USR2`, 18 December 2026) compiles but has not been bench-tested yet. The earlier RC2 ran on the author's A-RYTH-MATIK (16 December 2026). Keep the official firmware at hand to go back.
+> Status: the user-bank firmware (`STITCH-USR3`, 18 December 2026) compiles but has not been bench-tested yet. The earlier RC2 ran on the author's A-RYTH-MATIK (16 December 2026). Keep the official firmware at hand to go back.
 
 ## Pattern editor (web)
 
 **https://muchomojo.github.io/A-RYTH-MATIK-master-clock/** — open it in Chrome or Edge on a computer.
 
 - Edit the 4 user banks (8 patterns each): 7 tracks × 16 steps and the length of every track.
-- Listen in the browser with built-in drum sounds (BPM, RB, mute per track), or play the pattern on the module.
+- Listen in the browser with built-in drum sounds (BPM, RB, mute per track, an A/B switch like the A-182), or play the pattern on the module.
 - GEN and MUT with the same rules as the firmware, undo, examples from the old styles, save/open files.
 - Connect over USB (Web Serial): the page restarts the module and talks to it in the 8-second serial window.
 - **Update firmware**: installs the latest Stitch firmware over the same cable (Nano old or new bootloader, LGT8F328P); the user banks are kept.
@@ -32,15 +32,16 @@ A fork of [STITCH](../ARYTHMATIK_Stitch) for the Modulove A-RYTH-MATIK that can 
 
 ## Sequencer
 
-- 7 tracks with fixed roles in every bank: CH1 kick, CH2 snare, CH3 hat, CH4 alt kick (never on CH1 steps), CH5 alt snare (never on CH2 steps), CH6 alt hat, CH7 long (open) hi-hat (out on RST in M7).
+- 7 tracks in two groups. **Group A**: CH1 kick, CH2 snare, CH3 hat. **Group B**: CH4 kick, CH5 snare, CH6 hat, an alternative pattern for the same three drums, picked outside the module with a switch (e.g. a Doepfer A-182). CH7: long (open) hi-hat (out on RST in M7). The two groups are independent: any step can be set in both.
 - 5 styles: **U1–U4**, user banks of 8 patterns each stored in EEPROM and written with the web editor, and **GE** (generative). On the first start the user banks are filled with a basic pattern (takes 1–2 s once); a factory reset does not erase them.
 - **Track lengths** 1–16 steps per track and per pattern (polyrhythms). The bar for fills, REP, SW, BLD and the progress bar stays 16 steps. All tracks restart together at a reset and every **RB** bars (secret menu; RB:1 = every bar, use RB:4 or more to hear the polyrhythm move).
 - AUTO: `REP` 4/8/16/32/ET reloads the preset, `SW` 2/4/8/16/ET switches to a *different* preset. A new STYLE is queued to the end of the REP cycle (shown with a dot); with REP:ET it starts at the next bar.
-- `GEN` on a user bank starts from one of its patterns, then every step of CH2–CH7 follows how often it is used in the bank's 8 patterns: a step used in all of them always stays, a step used in none is never added. CH1 stays as in the pattern.
-- `MUT` on a user bank makes 1–2 changes per track (CH2–CH7) on "uncertain" steps (used by some patterns of the bank, not all), moving them toward the bank. CH1 never changes; CH2 only gains hits.
-- With GE, GEN and MUT work as before (GE sets all tracks to 16 steps).
+- `GEN` on a user bank starts from one of its patterns, then every step of the snares, hats and CH7 follows how often it is used in the bank's 8 patterns: a step used in all of them always stays, a step used in none is never added. The kicks (CH1, CH4) stay as in the pattern.
+- `MUT` on a user bank makes 1–2 changes per track on "uncertain" steps (used by some patterns of the bank, not all), moving them toward the bank. The kicks never change; the snares (CH2, CH5) only gain hits.
+- With GE: group B is generated as a variation of group A; MUT keeps the kicks and only adds snare hits. GE sets all tracks to 16 steps.
+- Fills add the same notes to both snares (CH2, CH5) and both hats (CH3, CH6), so they sound whichever group is selected.
 - Fills: `F-EV` 0 (off)/1/2/4/8/16, played in the last bar of each window, randomly short (steps 13–16) or long (9–16), independent of REP; the exact pattern returns afterwards.
-- `BLD` 2/4/8 bars: kick in 8ths for half the bars, then 16ths, CH4 muted.
+- `BLD` 2/4/8 bars: kick in 8ths for half the bars, then 16ths, on both kicks (CH1, CH4).
 - Output modes (secret menu `OUT`): TRG (10 ms), GAT, FF.
 
 ## UI
@@ -58,7 +59,7 @@ Same protocol as STITCH, with `K0..3` (SL, MA, OC, M7) and `S0..4` (U1–U4, GE)
 
 | Command | Answer / effect |
 | --- | --- |
-| `V?` | `V=STITCH-USR2` (firmware version, used by the editor) |
+| `V?` | `V=STITCH-USR3` (firmware version, used by the editor) |
 | `P?` | `P=h1,h2,h3,h4,h5,h6,h7,LLLLLLL` current pattern CH1–CH7 + lengths |
 | `P=h1,...,h6[,h7[,LLLLLLL]]` | set the current pattern (CH7 and lengths optional) |
 | `Ybp?` | `Ybp=h1,...,h7,LLLLLLL` user pattern p (0–7) of bank b (0–3) |
@@ -81,7 +82,7 @@ arduino-cli compile --fqbn arduino:avr:nano:cpu=atmega328old \
   ARYTHMATIK_Stitch_RC2
 ```
 
-With these flags: 29,244 bytes flash (LGT8F328P limit 29,696, 452 free), 1,225 bytes RAM. The preset tables moved from flash to EEPROM, which made room for the new features. Prefer this build (or the web updater) over a standard IDE build.
+With these flags: 28,974 bytes flash (LGT8F328P limit 29,696, 722 free), 1,225 bytes RAM. The preset tables moved from flash to EEPROM, which made room for the new features. Prefer this build (or the web updater) over a standard IDE build.
 
 ## Differences from STITCH
 
