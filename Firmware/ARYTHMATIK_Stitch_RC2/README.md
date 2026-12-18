@@ -1,8 +1,19 @@
 # STITCH RC2 — Stitch with CLK/RST as outputs
 
-A fork of [STITCH](../ARYTHMATIK_Stitch) for the Modulove A-RYTH-MATIK that can act as a **master clock**: the CLK and RST jacks switch between inputs and outputs. It also adds a 7th track, new minimal pattern banks, reworked fills, a kick build-up and a new compact UI.
+A fork of [STITCH](../ARYTHMATIK_Stitch) for the Modulove A-RYTH-MATIK that can act as a **master clock**: the CLK and RST jacks switch between inputs and outputs. It also adds a 7th track, **user pattern banks edited in a web editor**, per-track lengths (polyrhythms), GEN/MUT that learn from your patterns, reworked fills, a kick build-up and a new compact UI.
 
-> Status: compiles without errors and runs on the author's A-RYTH-MATIK (first bench test, 16 December 2026). Keep the official firmware at hand to go back.
+> Status: the user-bank firmware (`STITCH-USR2`, 18 December 2026) compiles but has not been bench-tested yet. The earlier RC2 ran on the author's A-RYTH-MATIK (16 December 2026). Keep the official firmware at hand to go back.
+
+## Pattern editor (web)
+
+**https://muchomojo.github.io/A-RYTH-MATIK-master-clock/** — open it in Chrome or Edge on a computer.
+
+- Edit the 4 user banks (8 patterns each): 7 tracks × 16 steps and the length of every track.
+- Listen in the browser with built-in drum sounds (BPM, RB, mute per track), or play the pattern on the module.
+- GEN and MUT with the same rules as the firmware, undo, examples from the old styles, save/open files.
+- Connect over USB (Web Serial): the page restarts the module and talks to it in the 8-second serial window.
+- **Update firmware**: installs the latest Stitch firmware over the same cable (Nano old or new bootloader, LGT8F328P); the user banks are kept.
+- Works without a module too (editing, listening, files). Add `?demo` to the address to simulate a module.
 
 ## Clock modes (secret menu `CLK`, serial `K0..K3`)
 
@@ -21,17 +32,21 @@ A fork of [STITCH](../ARYTHMATIK_Stitch) for the Modulove A-RYTH-MATIK that can 
 
 ## Sequencer
 
-- 7 tracks with fixed roles in every bank: CH1 kick, CH2 snare, CH3 hat, CH4 alt kick (never on CH1 steps), CH5 alt snare, CH6 alt hat, CH7 long snare/accents (out on RST in M7).
-- 9 styles: TC, DB, HS, HF, TN, HC, MN, TK (8 minimal presets each) and GN (generative).
+- 7 tracks with fixed roles in every bank: CH1 kick, CH2 snare, CH3 hat, CH4 alt kick (never on CH1 steps), CH5 alt snare (never on CH2 steps), CH6 alt hat, CH7 long (open) hi-hat (out on RST in M7).
+- 5 styles: **U1–U4**, user banks of 8 patterns each stored in EEPROM and written with the web editor, and **GE** (generative). On the first start the user banks are filled with a basic pattern (takes 1–2 s once); a factory reset does not erase them.
+- **Track lengths** 1–16 steps per track and per pattern (polyrhythms). The bar for fills, REP, SW, BLD and the progress bar stays 16 steps. All tracks restart together at a reset and every **RB** bars (secret menu; RB:1 = every bar, use RB:4 or more to hear the polyrhythm move).
 - AUTO: `REP` 4/8/16/32/ET reloads the preset, `SW` 2/4/8/16/ET switches to a *different* preset. A new STYLE is queued to the end of the REP cycle (shown with a dot); with REP:ET it starts at the next bar.
-- `GEN` follows the active style. `MUT` never changes CH1 and keeps the existing snare hits.
+- `GEN` on a user bank starts from one of its patterns, then every step of CH2–CH7 follows how often it is used in the bank's 8 patterns: a step used in all of them always stays, a step used in none is never added. CH1 stays as in the pattern.
+- `MUT` on a user bank makes 1–2 changes per track (CH2–CH7) on "uncertain" steps (used by some patterns of the bank, not all), moving them toward the bank. CH1 never changes; CH2 only gains hits.
+- With GE, GEN and MUT work as before (GE sets all tracks to 16 steps).
 - Fills: `F-EV` 0 (off)/1/2/4/8/16, played in the last bar of each window, randomly short (steps 13–16) or long (9–16), independent of REP; the exact pattern returns afterwards.
-- `BLD` 2/4/8/16 bars: kick in 8ths for half the bars, then 16ths, CH4 muted.
+- `BLD` 2/4/8 bars: kick in 8ths for half the bars, then 16ths, CH4 muted.
 - Output modes (secret menu `OUT`): TRG (10 ms), GAT, FF.
 
 ## UI
 
-- Rows 1–7: tracks CH1–CH7; the play position is highlighted on the CH1 row.
+- Rows 1–7: tracks CH1–CH7; steps past a track's length are blank; the play position of CH1 is highlighted.
+- Click on a step: on/off. **Long press (1 s, release before 5 s) on a step: that step becomes the last one of its track**; a long press on the last step gives the track 16 steps again. In MANUAL the lengths are saved with the pattern.
 - Row 8: main menu, two items per page in a compact font: `MODE A/M` `STYLE` · `BPM` `RUN ON/OFF` · `REP` `SW` · `GATE7 L/S` `F-EV` · `GEN` `MUT` · `BLD` `RESET`. Multi-choice items: click, rotate, click to confirm.
 - While playing, row 8 shows a progress bar (to the next preset switch, the end of REP or the next fill); turning the encoder shows the menu again until the `TMO` timeout.
 - Secret menu (hold 3 s at power-up or 5 s while running): CLK, PPQ, PW, RB, G7L, G7S, OUT, IN, OLED, ENC, RIN, TMO, SAVE (hold), FACT (hold). Click = next item, rotate = change value.
@@ -39,7 +54,19 @@ A fork of [STITCH](../ARYTHMATIK_Stitch) for the Modulove A-RYTH-MATIK that can 
 
 ## Serial (115200 baud, first 8 s after power-up)
 
-Same protocol as STITCH, with `K0..3` (SL, MA, OC, M7) and `S0..8` (TC, DB, HS, HF, TN, HC, MN, TK, GN). `P=`/`P?` cover CH1–CH6.
+Same protocol as STITCH, with `K0..3` (SL, MA, OC, M7) and `S0..4` (U1–U4, GE), plus:
+
+| Command | Answer / effect |
+| --- | --- |
+| `V?` | `V=STITCH-USR2` (firmware version, used by the editor) |
+| `P?` | `P=h1,h2,h3,h4,h5,h6,h7,LLLLLLL` current pattern CH1–CH7 + lengths |
+| `P=h1,...,h6[,h7[,LLLLLLL]]` | set the current pattern (CH7 and lengths optional) |
+| `Ybp?` | `Ybp=h1,...,h7,LLLLLLL` user pattern p (0–7) of bank b (0–3) |
+| `Ybp=h1,...,h7,LLLLLLL` | write a user pattern (`OK`, `ERR`, or `STOP FIRST` while playing) |
+
+`h` = 4 hex digits per track, bit 15 = step 1. `L` = one hex digit per track (CH1 first) = length − 1.
+
+EEPROM: 40 init tag, 41–44 lengths of the current pattern, 48–623 user patterns (18 bytes each: 7 words + 4 bytes of lengths), 624–999 free.
 
 ## Building
 
@@ -54,7 +81,7 @@ arduino-cli compile --fqbn arduino:avr:nano:cpu=atmega328old \
   ARYTHMATIK_Stitch_RC2
 ```
 
-With these flags: 29,192 bytes flash (LGT8F328P limit 29,696), 1,230 bytes RAM. A standard IDE build is 29,684 bytes, only 12 bytes under the limit.
+With these flags: 29,244 bytes flash (LGT8F328P limit 29,696, 452 free), 1,225 bytes RAM. The preset tables moved from flash to EEPROM, which made room for the new features. Prefer this build (or the web updater) over a standard IDE build.
 
 ## Differences from STITCH
 
@@ -63,7 +90,8 @@ With these flags: 29,192 bytes flash (LGT8F328P limit 29,696), 1,230 bytes RAM. 
 | CLK / RST | inputs | inputs or outputs (SL, MA, OC, M7) |
 | Clock out | – | PPQ, PW, reset every RB bars, RUN |
 | Tracks | 6 | 7 |
-| Styles | 5 | 9, minimal presets, uniform channel roles |
+| Styles | 5 | 4 user banks (web editor) + GE, uniform channel roles |
+| Track length | 16 | 1–16 per track (polyrhythms) |
 | Fills | FILL Y/N, tied to REP | F-EV 0–16, short/long, independent of REP |
 | Build-up | – | BLD |
 | Main menu | scrolling | 6 pages of 2 items, progress bar |
@@ -71,6 +99,6 @@ With these flags: 29,192 bytes flash (LGT8F328P limit 29,696), 1,230 bytes RAM. 
 | LED4/LED5 | unused | used after the serial window |
 | EEPROM writes | any time | only while stopped |
 
-Known: in SL mode a deferred save can still happen while an external clock is running. `IN:F` only fills with the GN style (as in STITCH).
+Known: in SL mode a deferred save can still happen while an external clock is running. `IN:F` only fills with the GE style (as in STITCH).
 
 Fork by MuchoMojo, based on STITCH from the [A-RYTH-MATIK](https://github.com/modulove/A-RYTH-MATIK) firmware collection.

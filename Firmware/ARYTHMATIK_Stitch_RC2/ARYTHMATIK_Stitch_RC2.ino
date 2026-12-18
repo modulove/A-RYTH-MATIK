@@ -16,21 +16,25 @@
  * - Tight timing: PCINT for EXT clock, Timer1 for INT clock, direct port writes
  *   • Steps, RST actions, AUTO repeat/switch/fill changes and the end of the 10 ms
  *     triggers (Timer2) all happen in interrupts: OLED updates do not move any output
- * - MANUAL edit + AUTO preset banks (TECH, DUB, HOUSE, HALF) + GENERATIVE
- * - Double-length presets: BASE[0..5] + FILL[6..11]
+ * - MANUAL edit + AUTO with 4 user banks (EEPROM, web editor) + GE generative style
+ * - Per-track length 1..16 steps (polyrhythm); all tracks restart together every RB bars
  * - Fill system (periodic 1/2/4/8/16, one-shot via RST=Fill)
  * - GEN/MUT one-shots + RST jack live override (Reset/Fill/Gen/Mut)
  * - Secret menu: ROT/ENC/CLK/RIN defaults + SAVE(Hold)/FACT(Hold)
  *   ROT (panel upside down: display, jacks) and ENC (encoder direction) are the module setup
  *   shared with the other firmwares (ModuleSetup.h, EEPROM byte 1000)
  * - Serial @115200 mini protocol:
- *     P?                           -> P=hhhh,hhhh,hhhh,hhhh,hhhh,hhhh
- *     P=hhhh,...                   -> load pattern + save
+ *     V?                           -> V=STITCH-USR2 (protocol version, for the web editor)
+ *     P?                           -> P=h1,h2,h3,h4,h5,h6,h7,LLLLLLL  (current pattern CH1..CH7,
+ *                                     L = track length - 1 in hex, one digit per track)
+ *     P=h1,...,h6[,h7[,LLLLLLL]]   -> load current pattern + save
+ *     Ybp?                         -> Ybp=h1,...,h7,LLLLLLL  user preset p (0..7) of bank b (0..3)
+ *     Ybp=h1,...,h7,LLLLLLL        -> write user preset (transport stopped, else STOP FIRST)
  *     C?                           -> C=bpm,clk,mode,style,fill,rep,sw,enc,oled,rst,fper,out
  *     B###                         -> BPM 60..240
  *     K0..3                        -> Clock 0=SL,1=MA,2=OC,3=M7
  *     M0/1                         -> Mode  0=MAN,1=AUTO
- *     S0..8                        -> Style TC,DB,HS,HF,TN,HC,MN,TK,GN
+ *     S0..4                        -> Style U1..U4 (user banks), GE (generative)
  *     F0/1                         -> Fill enable
  *     R0..4                        -> Repeat token (4/8/16/32/ET)
  *     W0..4                        -> Switch span (2/4/8/16/ET)
@@ -121,6 +125,17 @@ const uint16_t SECRET_MENU_FACTORY_HOLD_MS = 4000; // Hold to factory reset in s
 #define EE_PULSE 30
 #define EE_RBAR 31
 #define EE_IMAGE_SIZE 32  // bytes 0..EE_TIMEOUT, saved as one block
+// 33..38 CH7 + gate7, 39 F-EV tag (see setup/save_data)
+// User banks: 4 banks x 8 presets, written by the web editor (serial Y command).
+// One preset = 18 bytes: CH1..CH7 words (high byte first) + 4 bytes of track lengths
+// (one nibble per track, length - 1, CH1 in the high nibble of the first byte).
+#define EE_UB_TAG_ADDR 40   // 0x5B once the user banks were initialised
+#define EE_UB_TAG      0x5B
+#define EE_CUR_LEN     41   // 41..44: track lengths of the current pattern
+#define EE_UB_BASE     48   // 48..623: user presets
+#define UB_BANKS       4
+#define UB_PRESET_SIZE 18
+#define STYLE_GE       UB_BANKS  // generative style, after the user banks
 
 // --- Globals ---
 uint8_t oledFlip = 0;
@@ -226,7 +241,16 @@ volatile bool startResetPending=false;
 volatile uint8_t ppqnIndex=2, pulseMs=5, resetBars=1;
 volatile uint16_t gate7LongMs=120, gate7ShortMs=30, gate7Ticks=0;
 volatile bool gate7UseLong=true;
-volatile uint16_t ch7_step=0x2222;
+// The seven tracks, CH1..CH7 (bit 15 = step 1). Shared with the interrupts: the loop changes
+// them only inside ATOMIC_BLOCK, which is also a compiler barrier.
+uint16_t chs[7] = { 0x8888, 0x0808, 0xCCCC, 0x2222, 0x0000, 0x0000, 0x2222 };
+#define ch1_step chs[0]
+#define ch2_step chs[1]
+#define ch3_step chs[2]
+#define ch4_step chs[3]
+#define ch5_step chs[4]
+#define ch6_step chs[5]
+#define ch7_step chs[6]
 volatile uint8_t clkSource = CLK_EXT;
 static inline void gate7Off() { PORTB &= ~_BV(mapRstPin()); gate7Ticks=0; }
 static inline void gate7Hit() {
@@ -262,7 +286,12 @@ volatile uint8_t outMode = OUT_TRG;
 static void saveModuleSetup();
 
 // step engine
-volatile uint8_t step_count = 1;  // 1..16
+volatile uint8_t step_count = 1;  // 1..16 (the 16-step bar: fills, REP, SW, BLD, progress bar)
+// Polyrhythm: every track loops over its own length (1..16 steps). trackCur = index last played
+// (255 = before the first step). All tracks start together after a reset and every RB bars.
+volatile uint8_t trackLen[7] = {16,16,16,16,16,16,16};
+volatile uint8_t trackCur[7] = {255,255,255,255,255,255,255};
+volatile uint8_t rbBars = 0;  // bars since the last realignment
 volatile uint8_t wrappedEdge = 0;
 volatile uint8_t stepEdgeFlag = 0;
 volatile uint8_t resetEdgeFlag = 0;
@@ -295,7 +324,7 @@ const uint8_t ENC_FPER   = 124;  // F-EV:n (fill period)
 const uint8_t ENC_OMODE  = 125;  // OUT:TRG/GAT/FF
 const uint8_t ENC_PPQN=126, ENC_PULSE=127, ENC_RBAR=128;
 const uint8_t ENC_RUN=129, ENC_GATE7=130;
-const uint8_t ENC_BLD=131;   // BLD:n  kick build-up (n = 2/4/8/16 bars)
+const uint8_t ENC_BLD=131;   // BLD:n  kick build-up (n = 2/4/8 bars)
 const uint8_t ENC_LAST=ENC_BLD;
 
 int16_t menuScrollCol = 0;
@@ -315,10 +344,33 @@ unsigned long secPressStart = 0;
 // The step interrupt reads the patterns, and the interrupts also change them (AUTO wrap, RST
 // Fill/Gen/Mut) together with the AUTO counters and the LFSR. The loop changes any of them
 // only inside ATOMIC_BLOCK (onClick, serial commands), which is also a compiler barrier.
-uint16_t ch1_step = 0x8888, ch2_step = 0x0808, ch3_step = 0xCCCC;
-uint16_t ch4_step = 0x2222, ch5_step = 0x0000, ch6_step = 0x0000;
 
-uint8_t genre = 0;               // Active STYLE, 0..8
+// Track access by index (0 = CH1 .. 6 = CH7).
+#define chGet(ch) (chs[ch])
+#define chSet(ch,v) (chs[ch]=(v))
+// Track lengths packed in 4 bytes: one nibble (length - 1) per track, CH1 = high nibble of byte 0.
+static uint8_t lenNib(const uint8_t *l, uint8_t ch) { return (ch & 1) ? (l[ch>>1] & 15) : (l[ch>>1] >> 4); }
+static void lensPack(uint8_t *l) {
+  for (uint8_t i=0;i<4;i++) l[i]=0xFF;
+  for (uint8_t ch=0;ch<7;ch++) {
+    uint8_t n=trackLen[ch]-1;
+    l[ch>>1] = (ch & 1) ? ((l[ch>>1] & 0xF0) | n) : ((l[ch>>1] & 0x0F) | (n << 4));
+  }
+}
+// Positions after a pattern change: the tracks continue from the current bar position.
+static void syncTrackPos() {
+  for (uint8_t ch=0;ch<7;ch++) trackCur[ch] = step_count ? (uint8_t)((step_count-1) % trackLen[ch]) : 255;
+}
+static void lensUnpack(const uint8_t *l) {
+  for (uint8_t ch=0;ch<7;ch++) trackLen[ch] = lenNib(l,ch) + 1;
+  syncTrackPos();
+}
+static void lensAll16() { for (uint8_t ch=0;ch<7;ch++) trackLen[ch]=16; syncTrackPos(); }
+// Reset: every track starts again from its first step.
+static inline void resetTrackPos() { for (uint8_t ch=0;ch<7;ch++) trackCur[ch]=255; rbBars=0; }
+static inline uint16_t ubAddr(uint8_t b, uint8_t i) { return EE_UB_BASE + (uint16_t)(b*8+i)*UB_PRESET_SIZE; }
+
+uint8_t genre = 0;               // Active STYLE: 0..3 user banks, 4 = GE
 volatile uint8_t pendingGenre = 0; // Selected STYLE, committed at next REP boundary
 volatile bool pendingStyle = false;
 // Fill enable is represented by fillPeriodIdx != 0.
@@ -326,7 +378,7 @@ uint8_t sw = 0;                  // switch span token
 int repeat = 2, repeat_max = 16, repeat_done = 0;
 int sw_max = 1, sw_done = 0;
 
-uint8_t bankIndex[8] = {};
+uint8_t bankIndex[UB_BANKS] = {};
 
 // RST action (live)
 enum RstAction : uint8_t { RIN_RESET = 0, RIN_FILL = 1, RIN_GEN = 2, RIN_MUT = 3 };
@@ -341,21 +393,13 @@ static bool autoGenFillActive = false; // AUTO generative fill, one bar
 static uint16_t manualBase[7] = {};
 static bool manualFillActive = false;
 // Kick build-up (BLD): kick 8ths for the first half of the bars, 16ths for the second half.
-static uint8_t buildSel = 0;               // 0..3 -> 2/4/8/16 bars (RAM only, default 2)
+static uint8_t buildSel = 0;               // 0..2 -> 2/4/8 bars (RAM only, default 2)
 static volatile uint8_t buildPending = 0;  // armed: starts at the next bar
 static volatile uint8_t buildLeft = 0;     // bars still to play, current one included
 static uint8_t buildBars = 0;              // length of the running build-up
 static uint8_t manualFillBars = 0;  // position (1..F-EV) of the playing bar in the fill window; the fill plays in bar F-EV
-static inline void manualSaveBase() {
-  manualBase[0]=ch1_step; manualBase[1]=ch2_step; manualBase[2]=ch3_step;
-  manualBase[3]=ch4_step; manualBase[4]=ch5_step; manualBase[5]=ch6_step;
-  manualBase[6]=ch7_step;
-}
-static inline void manualRestoreBase() {
-  ch1_step=manualBase[0]; ch2_step=manualBase[1]; ch3_step=manualBase[2];
-  ch4_step=manualBase[3]; ch5_step=manualBase[4]; ch6_step=manualBase[5];
-  ch7_step=manualBase[6]; manualFillActive=false;
-}
+static inline void manualSaveBase() { memcpy(manualBase, chs, sizeof(chs)); }
+static inline void manualRestoreBase() { memcpy(chs, manualBase, sizeof(chs)); manualFillActive=false; }
 // Generative MANUAL fill: short, bounded and channel-aware. Runs once per
 // requested fill, not at every step. Uses the existing 16-bit LFSR.
 // Defined below the LFSR function to avoid adding a second RNG.
@@ -363,102 +407,13 @@ static inline void manualApplyFill();
 
 static inline uint8_t fillPeriodFromIdx(uint8_t i) { return i ? (uint8_t)(1u << (i-1)) : 0; }
 
-// ========== PRESET PATTERNS ==========
-// Column order of every row (all 8 banks): { CH1, CH2, CH3, CH4, CH7, CH6 }
-//   CH1 kick | CH2 snare | CH3 short hat | CH4 alternate kick | CH7 long snare/accents | CH6 alternate hat
-// (CH5, the alternate snare, is derived from CH2 in loadPreset().) Keep this order in new presets.
-const static uint16_t bnk1_ptn[8][6] PROGMEM = {
-  // TC - Techno classic: 4/4 kick, clap 2+4, offbeat hat
-  { 0x8888, 0x0808, 0x2222, 0x0000, 0x0000, 0x0000 },
-  { 0x8888, 0x0808, 0x2222, 0x0000, 0x0001, 0x0000 },
-  { 0x8888, 0x0808, 0x2020, 0x0000, 0x0000, 0x0202 },
-  { 0x8888, 0x0808, 0x2222, 0x0004, 0x0100, 0x0000 },
-  { 0x8888, 0x0808, 0x4444, 0x0000, 0x0000, 0x0000 },
-  { 0x8888, 0x0808, 0x2222, 0x0000, 0x1010, 0x4040 },
-  { 0x8888, 0x0808, 0x2220, 0x0000, 0x0000, 0x0001 },
-  { 0x8888, 0x0808, 0x2222, 0x0010, 0x0101, 0x0000 }
-};
+// ========== PRESETS ==========
+// The presets are user memories in EEPROM (EE_UB_BASE), edited with the web editor.
+// Track order in EEPROM and on the serial line: CH1..CH7.
+//   CH1 kick | CH2 snare | CH3 short hat | CH4 alternate kick | CH5 alternate snare
+//   CH6 alternate short hat | CH7 long snare/accents
+static const uint16_t DEFAULT_PATTERN[7] PROGMEM = { 0x8888, 0x0808, 0x2222, 0, 0, 0, 0 };
 
-const static uint16_t bnk2_ptn[8][6] PROGMEM = {
-  // DB - Dub techno: sparse, kick drops, long stabs on CH7
-  { 0x8888, 0x0808, 0x2222, 0x0000, 0x2020, 0x0000 },
-  { 0x8888, 0x0808, 0x2020, 0x0000, 0x0404, 0x0000 },
-  { 0x8880, 0x0800, 0x2200, 0x0000, 0x0000, 0x0000 },
-  { 0x8888, 0x0808, 0x2222, 0x0000, 0x1010, 0x0000 },
-  { 0x8888, 0x0008, 0x2222, 0x0000, 0x0000, 0x0100 },
-  { 0x8888, 0x0808, 0x0202, 0x0001, 0x2000, 0x0000 },
-  { 0x8880, 0x0800, 0x2200, 0x0000, 0x0200, 0x0000 },
-  { 0x8888, 0x0808, 0x2222, 0x0000, 0x0101, 0x4100 }
-};
-
-const static uint16_t bnk3_ptn[8][6] PROGMEM = {
-  // HS - House: 4/4 kick, clap 2+4, 8th hats
-  { 0x8888, 0x0808, 0xAAAA, 0x0000, 0x0000, 0x0000 },
-  { 0x8888, 0x0808, 0xAAAA, 0x0000, 0x0000, 0x1010 },
-  { 0x8888, 0x0808, 0x2222, 0x0000, 0x0000, 0x4040 },
-  { 0x8888, 0x0808, 0xAAAA, 0x0002, 0x0100, 0x0000 },
-  { 0x8888, 0x0808, 0x2020, 0x0000, 0x0000, 0x0202 },
-  { 0x8888, 0x0808, 0xAAAA, 0x0000, 0x1010, 0x0000 },
-  { 0x8888, 0x0808, 0x2222, 0x0000, 0x0000, 0x4104 },
-  { 0x8888, 0x0808, 0xAAAA, 0x0010, 0x0000, 0x0101 }
-};
-
-const static uint16_t bnk4_ptn[8][6] PROGMEM = {
-  // HF - Half-time: sparse kick, snare on 9
-  { 0x8000, 0x0080, 0x2222, 0x0000, 0x0000, 0x0000 },
-  { 0x8020, 0x0080, 0x2222, 0x0000, 0x0000, 0x0000 },
-  { 0x8020, 0x0080, 0x2222, 0x0000, 0x0001, 0x0000 },
-  { 0x8200, 0x0080, 0x2222, 0x0000, 0x0000, 0x0000 },
-  { 0x8000, 0x0080, 0x2020, 0x0000, 0x0000, 0x0202 },
-  { 0x8024, 0x0080, 0x2222, 0x0000, 0x0000, 0x0000 },
-  { 0xA000, 0x0080, 0x2222, 0x0000, 0x0404, 0x0000 },
-  { 0x8000, 0x0080, 0x2222, 0x0020, 0x0404, 0x0000 }
-};
-
-const static uint16_t bnk5_ptn[8][6] PROGMEM = {
-  // TN - Techno, sparse hats on the off-grid
-  { 0x8888, 0x0808, 0x2020, 0x0000, 0x0000, 0x0000 },
-  { 0x8888, 0x0808, 0x4040, 0x0000, 0x0000, 0x2020 },
-  { 0x8888, 0x0808, 0x1010, 0x0000, 0x0000, 0x0000 },
-  { 0x8888, 0x0808, 0x2020, 0x0002, 0x0000, 0x0000 },
-  { 0x8888, 0x0808, 0x0404, 0x0000, 0x0100, 0x0000 },
-  { 0x8888, 0x0808, 0x2200, 0x0000, 0x0000, 0x0022 },
-  { 0x8888, 0x0808, 0x4040, 0x0001, 0x0000, 0x0000 },
-  { 0x8888, 0x0808, 0x2020, 0x0000, 0x0101, 0x0000 }
-};
-const static uint16_t bnk6_ptn[8][6] PROGMEM = {
-  // HC - Hat-driven: 16th-position hats, 4/4 kick, clap 2+4
-  { 0x8888, 0x0808, 0x4444, 0x0000, 0x0000, 0x0000 },
-  { 0x8888, 0x0808, 0x1111, 0x0000, 0x0000, 0x0000 },
-  { 0x8888, 0x0808, 0x4444, 0x0000, 0x0000, 0x1100 },
-  { 0x8888, 0x0808, 0x1111, 0x0004, 0x0000, 0x0000 },
-  { 0x8888, 0x0808, 0x5050, 0x0000, 0x0000, 0x0000 },
-  { 0x8888, 0x0808, 0x4444, 0x0000, 0x1010, 0x0000 },
-  { 0x8888, 0x0808, 0x1111, 0x0000, 0x0000, 0x4040 },
-  { 0x8888, 0x0808, 0x5050, 0x0010, 0x0101, 0x0000 }
-};
-const static uint16_t bnk7_ptn[8][6] PROGMEM = {
-  // MN - Minimal: 4/4 kick, rim clicks, 3-against-4 hats
-  { 0x8888, 0x0008, 0x2492, 0x0000, 0x0000, 0x0000 },
-  { 0x8888, 0x0800, 0x2492, 0x0000, 0x0000, 0x0000 },
-  { 0x8888, 0x0808, 0x4924, 0x0000, 0x0000, 0x0000 },
-  { 0x8888, 0x0100, 0x2492, 0x0000, 0x0002, 0x0000 },
-  { 0x8890, 0x0008, 0x4924, 0x0000, 0x0000, 0x0000 },
-  { 0x8888, 0x0404, 0x2492, 0x0002, 0x0000, 0x0000 },
-  { 0x8888, 0x0000, 0x4924, 0x0000, 0x0101, 0x0000 },
-  { 0x8888, 0x0800, 0x2492, 0x0000, 0x0000, 0x0100 }
-};
-const static uint16_t bnk8_ptn[8][6] PROGMEM = {
-  // TK - Techno rolling: classic skeleton + sparse offbeat rumble on CH4
-  { 0x8888, 0x0808, 0x2222, 0x0202, 0x0000, 0x0000 },
-  { 0x8888, 0x0808, 0x2222, 0x2020, 0x0000, 0x0000 },
-  { 0x8888, 0x0808, 0x2222, 0x0202, 0x0000, 0x1010 },
-  { 0x8888, 0x0808, 0x2222, 0x2200, 0x0000, 0x0000 },
-  { 0x8888, 0x0808, 0x2020, 0x0202, 0x0100, 0x0000 },
-  { 0x8888, 0x0808, 0x2222, 0x2020, 0x0000, 0x4040 },
-  { 0x8888, 0x0808, 0x2222, 0x0202, 0x0001, 0x0000 },
-  { 0x8888, 0x0808, 0x2222, 0x0022, 0x0000, 0x0000 }
-};
 // --------- display guard (I2C) ----------
 // i2cGuardBegin() (LGT8F_Compat.h) frees a stuck bus and makes every I2C call give up after
 // 25 ms. After a timeout the display is re-initialised and updates pause for 1 s; the
@@ -498,7 +453,6 @@ static void storeSteps(uint8_t *ee);
 static void setDefaultSettings(uint8_t *ee);
 void change_step();
 void loadPresetBase(uint8_t bank, uint8_t idx);
-void loadPresetFill(uint8_t bank, uint8_t idx);
 void fillin_step();
 
 // UI helpers
@@ -517,6 +471,7 @@ void drawSecretMenu(uint8_t progress);
 // EncoderButton handlers
 void onRotate(EncoderButton& eb);
 void onRotatePressed(EncoderButton& eb);
+void onLongClick(EncoderButton& eb);
 void onClick(EncoderButton& eb);
 
 // -------- Fast LFSR random (optimized replacement for random()) --------
@@ -578,7 +533,13 @@ static inline uint16_t genSparseLongHat() {
   }
   return m;
 }
-static void genRandomPattern(uint16_t& a, uint16_t& b, uint16_t& c, uint16_t& d, uint16_t& e, uint16_t& f) {
+#define a ch1_step
+#define b ch2_step
+#define c ch3_step
+#define d ch4_step
+#define e ch5_step
+#define f ch6_step
+static void genRandomPattern() {
   // CH1 main kick, steady 4/4 anchor with optional syncopation.
   a = GEN_KICK_ANCHORS;
   if (fastRandomChance(32)) a |= (1u << 13);
@@ -600,7 +561,14 @@ static void genRandomPattern(uint16_t& a, uint16_t& b, uint16_t& c, uint16_t& d,
   if (fastRandomChance(26)) b |= (1u << 2);
   if (fastRandomChance(18)) b |= (1u << 10);
   e &= ~b;
+  lensAll16();
 }
+#undef a
+#undef b
+#undef c
+#undef d
+#undef e
+#undef f
 static inline void mutateMask(uint16_t& m, uint16_t anchorMask) {
   uint8_t changes = 1 + (fastRandom8() % 3);
   for (uint8_t i=0;i<changes;i++){
@@ -613,7 +581,7 @@ static inline void mutateMask(uint16_t& m, uint16_t anchorMask) {
     else m &= ~bit;
   }
 }
-static inline void mutatePatternAll() {
+static inline void mutateGE() {
   // CH1 is the immutable kick track: MUT must never alter its bitmask.
   mutateMask(ch2_step, ch2_step);  // the snare hits already there are kept; MUT only adds ghosts
   mutateMask(ch3_step, 0);
@@ -661,7 +629,7 @@ static void configureClockIO() {
     DDRB &= ~mask;
     PORTB &= ~mask;
     clockPulse=resetPulse=0; gate7Ticks=0; barSteps=0; clockPhase=0;
-    step_count=0; wrappedEdge=0; manualFillBars=1; PORTD &= ~_BV(LEDCLK_PD_BIT);
+    step_count=0; wrappedEdge=0; manualFillBars=1; PORTD &= ~_BV(LEDCLK_PD_BIT); resetTrackPos();
     uint8_t outputs=0;
     if (usesInternal(clkSource)) outputs |= _BV(mapClkPin());
     if (!usesResetInput(clkSource)) outputs |= _BV(mapRstPin());
@@ -735,15 +703,33 @@ static inline void printHex4(uint16_t v) {
   if (v < 0x10)   Serial.print('0');
   Serial.print(v, HEX);
 }
-static bool parse6hex(const char* p, uint16_t out[6]) {
-  for (uint8_t i=0;i<6;i++){
-    char* endp;
-    unsigned long v = strtoul(p, &endp, 16);
-    if (endp == p) return false;
-    out[i] = (uint16_t)v;
-    if (i<5){ if (*endp != ',') return false; p = endp+1; }
+// "h1,h2,...[,LLLLLLL]": up to 7 pattern words, then the 7 length digits. Returns the number
+// of fields, 0 if the line is malformed.
+static uint8_t parseFields(const char* p, uint16_t w[7], uint8_t lens[4]) {
+  uint8_t n=0;
+  for (;;) {
+    uint32_t v = 0; uint8_t digits = 0;
+    for (;; p++, digits++) {  // hex digits (own parser: strtoul costs ~460 bytes of flash)
+      uint8_t ch = *p, x;
+      if (ch >= '0' && ch <= '9') x = ch - '0';
+      else { ch |= 0x20; if (ch >= 'a' && ch <= 'f') x = ch - 'a' + 10; else break; }
+      v = (v << 4) | x;
+    }
+    if (!digits || digits > 7 || n >= 8) return 0;
+    if (n < 7) w[n] = (uint16_t)v;
+    else for (uint8_t ch=0; ch<7; ch++) {  // one hex digit per track, CH1 first
+      uint8_t nib = (v >> (4*(6-ch))) & 15;
+      if (ch & 1) lens[ch>>1] = (lens[ch>>1] & 0xF0) | nib; else lens[ch>>1] = (lens[ch>>1] & 0x0F) | (nib << 4);
+    }
+    n++;
+    if (*p == 0) return n;
+    if (*p++ != ',') return 0;
   }
-  return true;
+}
+static void printPattern(const uint16_t w[7], const uint8_t lens[4]) {
+  for (uint8_t i=0;i<7;i++) { printHex4(w[i]); Serial.print(','); }
+  for (uint8_t ch=0;ch<7;ch++) Serial.print(lenNib(lens,ch), HEX);
+  Serial.println();
 }
 static void serialPoll() {
   if (!serialOn || !Serial.available()) return;
@@ -821,7 +807,7 @@ static void serialPoll() {
   // S0..4 : Style
   if (sBuf[0]=='S'){
     int v = atoi(&sBuf[1]);
-    genre = constrain(v,0,8);
+    genre = constrain(v,0,STYLE_GE);
     markDirty();
     Serial.println(F("OK")); return;
   }
@@ -873,32 +859,59 @@ static void serialPoll() {
     Serial.println(F("OK")); return;
   }
 
-  // P? : dump pattern
+  // V? : protocol version, lets the web editor check the firmware
+  if (sBuf[0]=='V' && sBuf[1]=='?'){ Serial.println(F("V=STITCH-USR2")); return; }
+
+  uint16_t w[7]; uint8_t lens[4];
+  // P? : dump current pattern (CH1..CH7 + lengths)
   if (sBuf[0]=='P' && sBuf[1]=='?'){
-    uint16_t v[6];
     ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {  // one consistent pattern
-      v[0]=ch1_step; v[1]=ch2_step; v[2]=ch3_step;
-      v[3]=ch4_step; v[4]=ch5_step; v[5]=ch6_step;
+      for (uint8_t ch=0;ch<7;ch++) w[ch]=chGet(ch);
+      lensPack(lens);
     }
     Serial.print(F("P="));
-    for (uint8_t i=0;i<6;i++){
-      printHex4(v[i]); Serial.print((i<5) ? ',' : '\n');
-    }
+    printPattern(w, lens);
     return;
   }
 
-  // P=hhhh,... : set pattern + save
+  // P=h1,...,h6[,h7[,LLLLLLL]] : set current pattern + save
   if (sBuf[0]=='P' && sBuf[1]=='='){
-    uint16_t v[6];
-    if (parse6hex(&sBuf[2], v)){
+    ATOMIC_BLOCK(ATOMIC_RESTORESTATE) { w[6]=ch7_step; lensPack(lens); }
+    uint8_t n = parseFields(&sBuf[2], w, lens);
+    if (n >= 6){
       ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
-        ch1_step=v[0]; ch2_step=v[1]; ch3_step=v[2];
-        ch4_step=v[3]; ch5_step=v[4]; ch6_step=v[5];
+        for (uint8_t ch=0;ch<7;ch++) chSet(ch, w[ch]);
+        lensUnpack(lens);
       }
       save_data(); uiDirty=true;
       Serial.print(F("OK\n"));
     } else Serial.print(F("ERR\n"));
     return;
+  }
+
+  // Ybp? / Ybp=... : user preset p (0..7) of bank b (0..3)
+  if (sBuf[0]=='Y'){
+    uint8_t b=sBuf[1]-'0', i=sBuf[2]-'0';
+    if (b >= UB_BANKS || i > 7) { Serial.print(F("ERR\n")); return; }
+    uint8_t rec[UB_PRESET_SIZE];
+    if (sBuf[3]=='?'){
+      EEPROM.get(ubAddr(b,i), rec);
+      for (uint8_t ch=0;ch<7;ch++) w[ch]=word(rec[2*ch], rec[2*ch+1]);
+      Serial.print('Y'); Serial.print((char)sBuf[1]); Serial.print((char)sBuf[2]); Serial.print('=');
+      printPattern(w, &rec[14]);
+      return;
+    }
+    if (sBuf[3]=='='){
+      if (transportRunning) { Serial.println(F("STOP FIRST")); return; }
+      lens[0]=lens[1]=lens[2]=lens[3]=0xFF;
+      if (parseFields(&sBuf[4], w, lens) != 8) { Serial.print(F("ERR\n")); return; }
+      for (uint8_t ch=0;ch<7;ch++) { rec[2*ch]=highByte(w[ch]); rec[2*ch+1]=lowByte(w[ch]); }
+      for (uint8_t k=0;k<4;k++) rec[14+k]=lens[k];
+      EEPROM.put(ubAddr(b,i), rec);
+      Serial.print(F("OK\n"));
+      return;
+    }
+    Serial.print(F("ERR\n")); return;
   }
 
   // C? => full config dump (...,rst,fper,out)
@@ -961,12 +974,7 @@ void setup() {
   // so the module also starts with the defaults where settings can't be saved (reads 0xFF).
   uint8_t ee[EE_IMAGE_SIZE];
   EEPROM.get(0, ee);
-  ch1_step = word(ee[1], ee[2]);
-  ch2_step = word(ee[3], ee[4]);
-  ch3_step = word(ee[5], ee[6]);
-  ch4_step = word(ee[7], ee[8]);
-  ch5_step = word(ee[9], ee[10]);
-  ch6_step = word(ee[11], ee[12]);
+  for (uint8_t i=0;i<6;i++) chs[i] = word(ee[1+2*i], ee[2+2*i]);
   // One-time migration: old CH5 long hats move to CH7, CH5 becomes alternate snare.
   if (EEPROM.read(37)==0x72) {
     ch7_step=word(EEPROM.read(33),EEPROM.read(34));
@@ -986,19 +994,24 @@ void setup() {
   // first-run defaults
   if (ee[EE_SIG_ADDR] != EE_SIG_VAL) {
     // initialize current pattern to first entry of bank1 base
-    const uint16_t* p = &bnk1_ptn[0][0];
-    ch1_step = pgm_read_word(&p[0]);
-    ch2_step = pgm_read_word(&p[1]);
-    ch3_step = pgm_read_word(&p[2]);
-    ch4_step = pgm_read_word(&p[3]);
-    ch5_step = pgm_read_word(&p[4]);
-    ch6_step = pgm_read_word(&p[5]);
-    ch7_step = pgm_read_word(&p[4]); ch5_step=0;
+    for (uint8_t ch=0;ch<7;ch++) chSet(ch, pgm_read_word(&DEFAULT_PATTERN[ch]));
     ee[EE_SIG_ADDR] = EE_SIG_VAL;
     setDefaultSettings(ee);
     storeSteps(ee);
     EEPROM.put(0, ee);  // one block write (one page swap on the LGT8F)
   }
+
+  // User banks: on the first start of this firmware every preset gets the default pattern
+  // (all tracks 16 steps) until the web editor writes the user's presets.
+  if (EEPROM.read(EE_UB_TAG_ADDR) != EE_UB_TAG) {
+    uint8_t rec[UB_PRESET_SIZE];
+    for (uint8_t ch=0;ch<7;ch++) { uint16_t v=pgm_read_word(&DEFAULT_PATTERN[ch]); rec[2*ch]=highByte(v); rec[2*ch+1]=lowByte(v); }
+    for (uint8_t k=14;k<UB_PRESET_SIZE;k++) rec[k]=0xFF;  // lengths 16
+    for (uint8_t i=0;i<UB_BANKS*8;i++) EEPROM.put(ubAddr(i>>3,i&7), rec);
+    EEPROM.put(EE_CUR_LEN, *(uint8_t(*)[4])&rec[14]);  // current pattern: 16 steps
+    EEPROM.update(EE_UB_TAG_ADDR, EE_UB_TAG);
+  }
+  { uint8_t l[4]; EEPROM.get(EE_CUR_LEN, l); lensUnpack(l); }
 
   // load config/state
   // Encoder direction and panel orientation: the shared module setup byte is the truth. Where
@@ -1027,7 +1040,7 @@ void setup() {
   // First boot of physical-I/O firmware: default to inputs, preserve patterns.
   if (EEPROM.read(32)!=0xC9) { clkSource=CLK_EXT; EEPROM.update(EE_CLK_SRC,CLK_EXT); EEPROM.update(32,0xC9); }
   bpm      = constrain(ee[EE_TEMPO],60,240);
-  genre    = constrain(ee[EE_GENRE],0,8);
+  genre    = constrain(ee[EE_GENRE],0,STYLE_GE);
   mode     = constrain(ee[EE_MODE],0,1);
   repeat   = constrain(ee[EE_REPEAT],0,4);
   // EE_FILLIN is retained only for migration from older firmware.
@@ -1059,6 +1072,8 @@ void setup() {
   encBtn.setEncoderHandler(onRotate);
   encBtn.setEncoderPressedHandler(onRotatePressed);
   encBtn.setClickHandler(onClick);
+  encBtn.setLongClickHandler(onLongClick);
+  encBtn.setLongClickDuration(1000);
 
   // Secret menu on boot-hold
   pinMode(12, INPUT_PULLUP);
@@ -1202,7 +1217,7 @@ void loop() {
 
 
 // --------- bottom menu build/draw ----------
-static const char styleNames[9][3] = {"TC","DB","HS","HF","TN","HC","MN","TK","GN"};
+static const char styleNames[STYLE_GE+1][3] = {"U1","U2","U3","U4","GE"};
 static inline const __FlashStringHelper* repTokenF() {
   switch (repeat) { case 0: return F("4"); case 1: return F("8"); case 2: return F("16"); case 3: return F("32"); default: return F("ET"); }
 }
@@ -1393,18 +1408,10 @@ void drawGrid() {
       if (oledBusFailed()) return;  // I2C timeout: give up this frame (display guard)
       uint8_t idx = r*16 + c + 1;
       uint8_t bitIndex = 15 - c;
-      uint8_t v = 0;
-      switch (r) {
-        case 0: v = bitRead(ch1_step, bitIndex); break;
-        case 1: v = bitRead(ch2_step, bitIndex); break;
-        case 2: v = bitRead(ch3_step, bitIndex); break;
-        case 3: v = bitRead(ch4_step, bitIndex); break;
-        case 4: v = bitRead(ch5_step, bitIndex); break;
-        case 5: v = bitRead(ch6_step, bitIndex); break;
-        default: v = bitRead(ch7_step, bitIndex); break;
-      }
-      u8x8.setInverseFont(idx == enc || (r == 0 && c == (step_count - 1)));
-      u8x8.write(v ? '*' : '.');
+      uint8_t v = bitRead(chs[r], bitIndex);
+      // Steps past the track length are blank; the playhead follows CH1's own position.
+      u8x8.setInverseFont(idx == enc || (r == 0 && c == trackCur[0]));
+      u8x8.write(c >= trackLen[r] ? ' ' : v ? '*' : '.');
     }
   }
   u8x8.setInverseFont(0);
@@ -1460,8 +1467,8 @@ void drawProgressBar(){
     // MANUAL: REP/SW never change the pattern.
     totalBars = periodBars ? periodBars : 4;
     elapsedBars = (uint16_t)((manualBarsSnapshot ? manualBarsSnapshot - 1 : 0) % totalBars);
-  } else if (repBars && swSpan && genreSnapshot != 8) {
-    // 1) next pattern switch. GEN (style 8) rebuilds the pattern at every REP end, so SW does not apply.
+  } else if (repBars && swSpan && genreSnapshot != STYLE_GE) {
+    // 1) next pattern switch. GE rebuilds the pattern at every REP end, so SW does not apply.
     totalBars = (uint16_t)repBars * swSpan;
     elapsedBars = (uint16_t)swDoneSnapshot * repBars + (uint16_t)repeatDoneSnapshot;
   } else if (repBars) {
@@ -1500,52 +1507,84 @@ void OLED_display() {
   else drawBottomMenu();
 }
 
-// ------------- preset loaders (consolidated) -------------
-void loadPreset(uint8_t bank, uint8_t idx, bool isFill){
-  const uint16_t* p = nullptr;
-  uint8_t offset = 0;
-  switch (bank){
-    case 0: p = &bnk1_ptn[idx][offset]; break;
-    case 1: p = &bnk2_ptn[idx][offset]; break;
-    case 2: p = &bnk3_ptn[idx][offset]; break;
-    case 3: p = &bnk4_ptn[idx][offset]; break;
-case 4: p = &bnk5_ptn[idx][offset]; break;
-case 5: p = &bnk6_ptn[idx][offset]; break;
-case 6: p = &bnk7_ptn[idx][offset]; break;
-case 7: p = &bnk8_ptn[idx][offset]; break;
-  }
-  ch1_step=pgm_read_word(&p[0]); ch2_step=pgm_read_word(&p[1]); ch3_step=pgm_read_word(&p[2]);
-  ch4_step=pgm_read_word(&p[3]); ch7_step=pgm_read_word(&p[4]); ch6_step=pgm_read_word(&p[5]);
-  // Complementary alternate snare: original CH2 backbeats remain untouched.
-  // FILL adds end-of-bar ghost notes; preserve source CH5 exactly in CH7.
-  ch5_step = isFill ? (uint16_t)(0x0045u & ~ch2_step) : 0;  // base presets start minimal: CH5 is added by MUT/GEN/fill
+// ------------- preset loader -------------
+// Loads user preset idx (0..7) of bank (0..3) from EEPROM: CH1..CH7 and the track lengths.
+// Called from the interrupts too (AUTO wrap, RST Gen): EEPROM reads only, ~20 us.
+void loadPresetBase(uint8_t bank, uint8_t idx){
+  uint8_t rec[UB_PRESET_SIZE];
+  EEPROM.get(ubAddr(bank,idx), rec);
+  for (uint8_t ch=0;ch<7;ch++) chSet(ch, word(rec[2*ch], rec[2*ch+1]));
+  lensUnpack(&rec[14]);
 }
-// Convenience wrappers
-inline void loadPresetBase(uint8_t bank, uint8_t idx) { loadPreset(bank, idx, false); }
-inline void loadPresetFill(uint8_t bank, uint8_t idx) { loadPreset(bank, idx, true); }
 
-// GEN follows the active STYLE: choose a seed from that bank, then add
-// sparse, instrument-aware variations. GN keeps its original generator.
-// This does not change bankIndex, REP, SW or pending STYLE transitions.
+// ---- GEN / MUT with awareness of the user bank ----
+// For one track, count in how many of the bank's 8 presets each step is on (0..8). The counts
+// are kept as four bit planes: pl[k] bit s = bit k of the count of step s.
+static void bankStats(uint8_t bank, uint8_t ch, uint16_t pl[4]) {
+  pl[0]=pl[1]=pl[2]=pl[3]=0;
+  for (uint8_t i=0;i<8;i++) {
+    uint16_t a=ubAddr(bank,i)+2*ch;
+    uint16_t carry=word(EEPROM.read(a), EEPROM.read(a+1));
+    for (uint8_t k=0;k<4;k++) { uint16_t t=pl[k]&carry; pl[k]^=carry; carry=t; }
+  }
+}
+static uint8_t statAt(const uint16_t pl[4], uint8_t bit) {
+  uint8_t n=0;
+  for (uint8_t k=0;k<4;k++) if (bitRead(pl[k],bit)) n |= (uint8_t)(1u<<k);
+  return n;
+}
+// Role rules: the alternate kick never doubles the kick, the alternate snare never doubles the snare.
+static inline void applyRoleRules() {
+  ch4_step &= (uint16_t)~ch1_step;
+  ch5_step &= (uint16_t)~ch2_step;
+}
+// GEN on a user bank: start from one of its presets (its lengths included), then every step of
+// CH2..CH7 follows how often it is used in the bank. A step used in all 8 presets always stays;
+// a step that is on in the seed is kept with (n+8)/16, a step that is off is added with n/16.
+// CH1 (main kick) stays as in the seed.
 static void generateForActiveStyle() {
-  if (genre >= 8) {
-    genRandomPattern(ch1_step,ch2_step,ch3_step,ch4_step,ch5_step,ch6_step);
+  if (genre >= STYLE_GE) {
+    genRandomPattern();
     return;
   }
   loadPresetBase(genre, fastRandom8() & 7);
-  // Preserve each style's characteristic kick/snare placements.
-  // Add light ghost notes and complementary hats instead of replacing its groove.
-  uint16_t bit = (uint16_t)1u << (fastRandom8() & 15);
-  if (fastRandomChance(35)) ch2_step |= bit;
-  bit = (uint16_t)1u << (fastRandom8() & 15);
-  if (fastRandomChance(45)) ch4_step |= (uint16_t)(bit & ~ch1_step);
-  bit = (uint16_t)1u << (fastRandom8() & 15);
-  ch3_step ^= bit;
-  bit = (uint16_t)1u << (fastRandom8() & 15);
-  ch6_step ^= (uint16_t)(bit & ~ch3_step);
-  ch5_step &= (uint16_t)~ch2_step;
+  for (uint8_t ch=1;ch<7;ch++) {
+    uint16_t pl[4]; bankStats(genre, ch, pl);
+    uint16_t m=chGet(ch);
+    for (uint8_t st=0; st<trackLen[ch]; st++) {
+      uint8_t bit=15-st, n=statAt(pl,bit), r=fastRandom8() & 15;
+      if (bitRead(m,bit)) { if (r >= n+8) m &= (uint16_t)~(1u<<bit); }
+      else if (r < n) m |= (uint16_t)(1u<<bit);
+    }
+    chSet(ch,m);
+  }
+  applyRoleRules();
 }
-
+// MUT on a user bank: one or two changes per track (CH2..CH7) on "uncertain" steps, used by
+// some presets of the bank but not all. A step moves toward the bank: on with n/8, off with
+// (8-n)/8. Steps used by every preset or by none never change. CH1 never changes; CH2 only adds.
+static void mutatePatternAll() {
+  if (genre >= STYLE_GE) { mutateGE(); return; }
+  for (uint8_t ch=1;ch<7;ch++) {
+    uint16_t pl[4]; bankStats(genre, ch, pl);
+    uint16_t m=chGet(ch);
+    uint8_t changes = 1 + (fastRandom8() & 1);
+    for (uint8_t c=0;c<changes;c++) {
+      for (uint8_t t=0;t<4;t++) {  // up to 4 tries to find an uncertain step
+        uint8_t bit = 15 - (fastRandom8() % trackLen[ch]);
+        uint8_t n = statAt(pl,bit);
+        if (n==0 || n==8) continue;
+        uint16_t b=(uint16_t)(1u<<bit);
+        uint8_t r=fastRandom8() & 7;
+        if (m & b) { if (ch!=1 && r >= n) m &= (uint16_t)~b; }
+        else if (r < n) m |= b;
+        break;
+      }
+    }
+    chSet(ch,m);
+  }
+  applyRoleRules();
+}
 
 // ------------- save/pattern ops -------------
 static inline void markDirty() {
@@ -1559,12 +1598,7 @@ static inline void markDirty() {
 static void storeSteps(uint8_t *ee) {
   uint16_t steps[6];
   ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {  // the interrupts change the patterns in AUTO mode
-    if (mode==0 && manualFillActive) {
-      for(uint8_t i=0;i<6;i++) steps[i]=manualBase[i];
-    } else {
-      steps[0] = ch1_step; steps[1] = ch2_step; steps[2] = ch3_step;
-      steps[3] = ch4_step; steps[4] = ch5_step; steps[5] = ch6_step;
-    }
+    memcpy(steps, (mode==0 && manualFillActive) ? manualBase : chs, sizeof(steps));
   }
   for (uint8_t i = 0; i < 6; i++) {
     ee[1 + i * 2] = highByte(steps[i]);
@@ -1606,6 +1640,7 @@ void save_data() {
   EEPROM.put(0, ee);
   EEPROM.update(39,0xF5); // F-EV zero-off EEPROM format
   EEPROM.update(33,highByte(ch7_step)); EEPROM.update(34,lowByte(ch7_step));
+  { uint8_t l[4]; lensPack(l); EEPROM.put(EE_CUR_LEN, l); }
   EEPROM.update(35,(uint8_t)(gate7LongMs/10)); EEPROM.update(36,(uint8_t)(gate7ShortMs/10)); EEPROM.update(37,0x72); EEPROM.update(38,gate7UseLong?1:0);
   if (setupDirty) { EEPROM.update(MS_ADDR, MS_TAG | (oledFlip ? MS_PANEL : 0) | (encDir < 0 ? MS_ENC : 0)); setupDirty=false; }
   eepromDirty = false;  // clear flag after write
@@ -1613,8 +1648,8 @@ void save_data() {
 
 // --------- AUTO change logic -------------
 void change_step() {
-  if (genre == 8) {
-    genRandomPattern(ch1_step,ch2_step,ch3_step,ch4_step,ch5_step,ch6_step);
+  if (genre >= STYLE_GE) {
+    genRandomPattern();
     return;
   }
   if (sw_done >= sw_max) {  // SW switch: never the preset that is already playing
@@ -1643,7 +1678,7 @@ static inline void makeFillFromBase2() {
   ch5_step |= (uint16_t)(0x0015u & ~ch2_step);
 }
 void fillin_step() {
-  if (genre == 8) { // generative style -> mutate/expand
+  if (genre == STYLE_GE) { // generative style -> mutate/expand
     static bool alt=false;
     if (!alt) makeFillFromBase();
     else      makeFillFromBase2();
@@ -1665,6 +1700,7 @@ static void hardResetSequencerLikeISR() {
     buildLeft = 0;  // a running build-up ends (the base is restored below); an armed one stays
     if (mode==0 && manualFillActive) manualRestoreBase();
     if (mode==1 && autoGenFillActive) { manualRestoreBase(); autoGenFillActive=false; }
+    resetTrackPos();
     manualFillBars=1;  // bar 1 of the fill window
     repeat_done = 0;
     sw_done = 0;
@@ -1710,10 +1746,10 @@ static void liveStartEdit() {
 static void liveRotateEdit(int delta) {
   if(!delta)return;
   int lo=0,hi=4;
-  if(liveEditItem==ENC_STYLE)hi=8;
+  if(liveEditItem==ENC_STYLE)hi=STYLE_GE;
   if(liveEditItem==ENC_BPM){lo=60;hi=240;}
   if(liveEditItem==ENC_FPER)hi=5;
-  if(liveEditItem==ENC_BLD)hi=3;
+  if(liveEditItem==ENC_BLD)hi=2;
   int v=liveCandidate+delta*(encDir>0?1:-1);
   if(v>hi)v=lo; if(v<lo)v=hi;
   liveCandidate=v; uiDirty=true;
@@ -1764,6 +1800,17 @@ void onRotatePressed(EncoderButton& eb) {
   int inc=eb.increment();
   if(liveEditing)liveRotateEdit(inc);else stepEnc(inc);
 }
+// Long press (1..5 s, on release) on a step of the grid: that step becomes the last step of its
+// track (track length 1..16). A long press on the step that is already the last one gives the
+// track its full 16 steps again. Held 5 s, the secret menu opens instead.
+void onLongClick(EncoderButton& eb) {
+  if (secretMenuActive || liveEditing || enc < STEP_MIN || enc > STEP_MAX) return;
+  lastUIActivityMs=millis(); hideUI=false;
+  uint8_t ch=(enc-1)>>4, l=((enc-1)&15)+1;
+  if (trackLen[ch]==l) l=16;
+  ATOMIC_BLOCK(ATOMIC_RESTORESTATE){ trackLen[ch]=l; syncTrackPos(); }
+  markDirty(); uiDirty=true;
+}
 void onClick(EncoderButton& eb) {
   lastUIActivityMs = millis(); hideUI = false;
   if (transportRunning) liveMenuOverride = true;
@@ -1779,13 +1826,7 @@ void onClick(EncoderButton& eb) {
     uint8_t col = (enc - 1) % 16;
     uint8_t bitIndex = 15 - col;
     uint16_t bit = (1U << bitIndex);
-    if (enc <= 16)      ch1_step ^= bit;
-    else if (enc <= 32) ch2_step ^= bit;
-    else if (enc <= 48) ch3_step ^= bit;
-    else if (enc <= 64) ch4_step ^= bit;
-    else if (enc <= 80) ch5_step ^= bit;
-    else if (enc <= 96) ch6_step ^= bit;
-    else ch7_step ^= bit;
+    chs[(enc - 1) >> 4] ^= bit;
     markDirty();
   } else {
     if (enc == ENC_MODE) {
@@ -1897,27 +1938,27 @@ void drawSecretMenu(uint8_t) {
 }
 
 // --------------- ISRs -----------------
-static inline bool getStepHit(uint8_t ch, uint8_t sc) {
-  uint8_t bi = 16 - sc;
-  switch (ch) {
-    case 0: return bitRead(ch1_step, bi);
-    case 1: return bitRead(ch2_step, bi);
-    case 2: return bitRead(ch3_step, bi);
-    case 3: return bitRead(ch4_step, bi);
-    case 4: return bitRead(ch5_step, bi);
-    case 5: return bitRead(ch6_step, bi);
-    default: return bitRead(ch7_step, bi);
-  }
-}
 static inline void handleStepEdgeISR() {
   step_count++;
-  if (step_count > 16) { step_count = 1; wrappedEdge = 1; }
+  bool realign = false;
+  if (step_count > 16) {
+    step_count = 1; wrappedEdge = 1;
+    if (++rbBars >= resetBars) { rbBars = 0; realign = true; }  // RB: all tracks restart together
+  }
+  // Each track advances on its own length (polyrhythm). hits: bit ch = CH(ch+1) plays.
+  uint8_t hits = 0;
+  for (uint8_t ch=0; ch<7; ch++) {
+    uint8_t c = trackCur[ch] + 1;  // 255 + 1 = 0 after a reset
+    if (realign || c >= trackLen[ch]) c = 0;
+    trackCur[ch] = c;
+    if (bitRead(chGet(ch), 15 - c)) hits |= (uint8_t)(1u << ch);
+  }
 
   if (outMode == OUT_TRG) {
     uint8_t newMask = outBits;
     uint8_t wasActive = trigActiveMask;
     for (uint8_t ch=0; ch<6; ch++){
-      if (getStepHit(ch, step_count)) {
+      if (hits & (1 << ch)) {
         newMask |= (1 << ch);
         trigActiveMask |= (1 << ch);
         trigTicks[ch] = TRIG_TICKS;  // 10 ms pulse, ended by the Timer2 interrupt
@@ -1929,8 +1970,7 @@ static inline void handleStepEdgeISR() {
     writeLEDsFast(newMask);
   } else if (outMode == OUT_GAT) {
     // gate = exact hit mask for this step
-    uint8_t gateMask = 0;
-    for (uint8_t ch=0; ch<6; ch++) if (getStepHit(ch, step_count)) gateMask |= (1 << ch);
+    uint8_t gateMask = hits & 0x3F;
     outBits = gateMask;
     trigActiveMask = 0; // no scheduled offs
     writeOutputsFast(gateMask);
@@ -1938,21 +1978,20 @@ static inline void handleStepEdgeISR() {
   } else { // OUT_FF
     // flip-flop: toggle on each hit; persists until next hit
     uint8_t newMask = outBits;
-    for (uint8_t ch=0; ch<6; ch++){
-      if (getStepHit(ch, step_count)) newMask ^= (1 << ch);
-    }
+    newMask ^= hits & 0x3F;
     outBits = newMask;
     trigActiveMask = 0;
     writeOutputsFast(newMask);
     writeLEDsFast(newMask);
   }
 
-  if (getStepHit(6,step_count)) gate7Hit();
+  if (hits & 0x40) gate7Hit();
   stepEdgeFlag = 1;
 }
 static inline void handleResetEdgeISR() {
   step_count = 0;
   barSteps=0; wrappedEdge=0; manualFillBars=1;  // jack reset: bar 1 of the fill window
+  resetTrackPos();
 
   outBits = 0; trigActiveMask = 0; gate7Off();
   writeOutputsFast(0); writeLEDsFast(0);
