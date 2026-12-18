@@ -35,16 +35,16 @@ A fork of [STITCH](../ARYTHMATIK_Stitch) for the Modulove A-RYTH-MATIK that can 
 STITCH RC2 is designed to be played by hand together with a passive switch module, for example the **Doepfer A-182-2** (four switches, each with two inputs and one output).
 
 ```
-OUT1 Kick A  ──┐                          OUT4 Kick B  ──┐
-               ├─ switch 1 ─► kick drum                  │
-OUT4 Kick B  ──┘                                         │
-OUT2 Snare A ──┐                                         │
-               ├─ switch 2 ─► snare drum                 │
-OUT5 Snare B ──┘                                         │
-OUT3 Hat A   ──┐
-               ├─ switch 3 ─► hi-hat
-OUT6 Hat B   ──┘
-CH7 long hi-hat (RST jack in M7) ─► open hi-hat     (switch 4: free, e.g. CH7 on/off)
+OUT1 kick A  ──┐
+               ├── switch 1 ──► kick drum
+OUT4 kick B  ──┘
+OUT2 snare A ──┐
+               ├── switch 2 ──► snare drum
+OUT5 snare B ──┘
+OUT3 hat A   ──┐
+               ├── switch 3 ──► hi-hat
+OUT6 hat B   ──┘
+CH7 long hi-hat (RST jack in M7) ──► open hi-hat   (switch 4 free, e.g. CH7 on/off)
 ```
 
 - Every pattern holds two versions of the groove: **group A** (CH1 kick, CH2 snare, CH3 hat) and **group B** (CH4 kick, CH5 snare, CH6 hat). They are not layered: each switch sends either A or B to the drum.
