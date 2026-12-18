@@ -30,6 +30,29 @@ A fork of [STITCH](../ARYTHMATIK_Stitch) for the Modulove A-RYTH-MATIK that can 
 - Settings are written to EEPROM only while the transport is stopped (an EEPROM write stalls the LGT8F328P for ~46 ms).
 - Do not patch another module's output into a jack that is currently an output. The idle status line shows the direction: `C:I R:I EXT` or `C:O R:O STOP/RUN`.
 
+## Patching idea: A/B groups and a switch module
+
+STITCH RC2 is designed to be played by hand together with a passive switch module, for example the **Doepfer A-182-2** (four switches, each with two inputs and one output).
+
+```
+OUT1 Kick A  ──┐                          OUT4 Kick B  ──┐
+               ├─ switch 1 ─► kick drum                  │
+OUT4 Kick B  ──┘                                         │
+OUT2 Snare A ──┐                                         │
+               ├─ switch 2 ─► snare drum                 │
+OUT5 Snare B ──┘                                         │
+OUT3 Hat A   ──┐
+               ├─ switch 3 ─► hi-hat
+OUT6 Hat B   ──┘
+CH7 long hi-hat (RST jack in M7) ─► open hi-hat     (switch 4: free, e.g. CH7 on/off)
+```
+
+- Every pattern holds two versions of the groove: **group A** (CH1 kick, CH2 snare, CH3 hat) and **group B** (CH4 kick, CH5 snare, CH6 hat). They are not layered: each switch sends either A or B to the drum.
+- The three switches are independent, so one pattern gives 8 combinations (kick A/B × snare A/B × hat A/B). Flip them live to change the rhythm by hand without touching the module.
+- Write group B as a real alternative: a busier or broken kick, ghost snares, a different hat figure. B tracks can also have their own lengths, so flipping a switch can bring in a polyrhythm.
+- The module treats both groups alike: fills add the same notes to both snares and both hats, BLD builds up both kicks, GEN and MUT never change the kicks and only add snare hits.
+- In the web editor the three **Kick / Snare / Hi-hat A·B** buttons do the same as the switches when listening in the browser.
+
 ## Sequencer
 
 - 7 tracks in two groups. **Group A**: CH1 kick, CH2 snare, CH3 hat. **Group B**: CH4 kick, CH5 snare, CH6 hat, an alternative pattern for the same three drums, picked outside the module with a switch per drum (CH1 or CH4, CH2 or CH5, CH3 or CH6, e.g. Doepfer A-180), so the groups can be mixed. CH7: long (open) hi-hat (out on RST in M7). The two groups are independent: any step can be set in both.
