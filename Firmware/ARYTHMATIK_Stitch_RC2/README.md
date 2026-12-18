@@ -9,7 +9,7 @@ A fork of [STITCH](../ARYTHMATIK_Stitch) for the Modulove A-RYTH-MATIK that can 
 **https://muchomojo.github.io/A-RYTH-MATIK-master-clock/** — open it in Chrome or Edge on a computer.
 
 - Edit the 4 user banks (8 patterns each): 7 tracks × 16 steps and the length of every track.
-- Listen in the browser with built-in drum sounds (BPM, RB, mute per track, an A/B switch like the A-182), or play the pattern on the module.
+- Listen in the browser with built-in drum sounds (BPM, RB, mute per track, three A/B switches, one per drum, like A-180 switches), or play the pattern on the module.
 - GEN and MUT with the same rules as the firmware, undo, examples from the old styles, save/open files.
 - Connect over USB (Web Serial): the page restarts the module and talks to it in the 8-second serial window.
 - **Update firmware**: installs the latest Stitch firmware over the same cable (Nano old or new bootloader, LGT8F328P); the user banks are kept.
@@ -32,7 +32,7 @@ A fork of [STITCH](../ARYTHMATIK_Stitch) for the Modulove A-RYTH-MATIK that can 
 
 ## Sequencer
 
-- 7 tracks in two groups. **Group A**: CH1 kick, CH2 snare, CH3 hat. **Group B**: CH4 kick, CH5 snare, CH6 hat, an alternative pattern for the same three drums, picked outside the module with a switch (e.g. a Doepfer A-182). CH7: long (open) hi-hat (out on RST in M7). The two groups are independent: any step can be set in both.
+- 7 tracks in two groups. **Group A**: CH1 kick, CH2 snare, CH3 hat. **Group B**: CH4 kick, CH5 snare, CH6 hat, an alternative pattern for the same three drums, picked outside the module with a switch per drum (CH1 or CH4, CH2 or CH5, CH3 or CH6, e.g. Doepfer A-180), so the groups can be mixed. CH7: long (open) hi-hat (out on RST in M7). The two groups are independent: any step can be set in both.
 - 5 styles: **U1–U4**, user banks of 8 patterns each stored in EEPROM and written with the web editor, and **GE** (generative). On the first start the user banks are filled with a basic pattern (takes 1–2 s once); a factory reset does not erase them.
 - **Track lengths** 1–16 steps per track and per pattern (polyrhythms). The bar for fills, REP, SW, BLD and the progress bar stays 16 steps. All tracks restart together at a reset and every **RB** bars (secret menu; RB:1 = every bar, use RB:4 or more to hear the polyrhythm move).
 - AUTO: `REP` 4/8/16/32/ET reloads the preset, `SW` 2/4/8/16/ET switches to a *different* preset. A new STYLE is queued to the end of the REP cycle (shown with a dot); with REP:ET it starts at the next bar.
