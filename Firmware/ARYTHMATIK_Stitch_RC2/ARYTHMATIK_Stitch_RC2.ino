@@ -24,7 +24,7 @@
  *   ROT (panel upside down: display, jacks) and ENC (encoder direction) are the module setup
  *   shared with the other firmwares (ModuleSetup.h, EEPROM byte 1000)
  * - Serial @115200 mini protocol:
- *     V?                           -> V=STITCH-USR4 (protocol version, for the web editor)
+ *     V?                           -> V=STITCH-USR5 (protocol version, for the web editor)
  *     P?                           -> P=h1,h2,h3,h4,h5,h6,h7,LLLLLLL  (current pattern CH1..CH7,
  *                                     L = track length - 1 in hex, one digit per track)
  *     P=h1,...,h6[,h7[,LLLLLLL]]   -> load current pattern + save
@@ -578,10 +578,10 @@ static inline void mutateMask(uint16_t& m, uint16_t anchorMask) {
   }
 }
 static inline void mutateGE() {
-  // CH1 never changes; CH4 (kick B) does. The snares (CH2, CH5) keep their hits and only gain ghosts.
+  // CH1 never changes; every other track can gain or lose hits.
   mutateMask(ch4_step, 0);
-  mutateMask(ch2_step, ch2_step);
-  mutateMask(ch5_step, ch5_step);
+  mutateMask(ch2_step, 0);
+  mutateMask(ch5_step, 0);
   mutateMask(ch3_step, 0);
   mutateMask(ch6_step, 0);
   if (fastRandomChance(35)) ch7_step = genSparseLongHat();
@@ -854,7 +854,7 @@ static void serialPoll() {
   }
 
   // V? : protocol version, lets the web editor check the firmware
-  if (sBuf[0]=='V' && sBuf[1]=='?'){ Serial.println(F("V=STITCH-USR4")); return; }
+  if (sBuf[0]=='V' && sBuf[1]=='?'){ Serial.println(F("V=STITCH-USR5")); return; }
 
   uint16_t w[7]; uint8_t lens[4];
   // P? : dump current pattern (CH1..CH7 + lengths)
@@ -1550,8 +1550,7 @@ static void generateForActiveStyle() {
 }
 // MUT on a user bank: one or two changes per track (CH2..CH7) on "uncertain" steps, used by
 // some presets of the bank but not all. A step moves toward the bank: on with n/8, off with
-// (8-n)/8. Steps used by every preset or by none never change. CH1 never changes (CH4 does);
-// the snares (CH2, CH5) only gain hits.
+// (8-n)/8. Steps used by every preset or by none never change. CH1 never changes.
 static void mutatePatternAll() {
   if (genre >= STYLE_GE) { mutateGE(); return; }
   for (uint8_t ch=1;ch<7;ch++) {
@@ -1565,7 +1564,7 @@ static void mutatePatternAll() {
         if (n==0 || n==8) continue;
         uint16_t b=(uint16_t)(1u<<bit);
         uint8_t r=fastRandom8() & 7;
-        if (m & b) { if (ch!=1 && ch!=4 && r >= n) m &= (uint16_t)~b; }  // snares only gain hits
+        if (m & b) { if (r >= n) m &= (uint16_t)~b; }
         else if (r < n) m |= b;
         break;
       }
